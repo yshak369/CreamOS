@@ -78,6 +78,38 @@ class AuthAndLoggingTests(unittest.TestCase):
         ):
             self.assertIn(expected, paths)
 
+    def test_protected_routes_return_401_without_token(self):
+        # No database needed: the auth dependency rejects the request first.
+        from fastapi.testclient import TestClient
+
+        client = TestClient(app)
+        for path in ("/customers", "/products", "/orders", "/payments",
+                     "/expenses", "/analytics/summary", "/analytics/monthly",
+                     "/auth/me"):
+            response = client.get(path)
+            self.assertEqual(response.status_code, 401, path)
+            self.assertIn("X-Request-ID", response.headers)
+
+    def test_public_routes_need_no_token(self):
+        from fastapi.testclient import TestClient
+
+        client = TestClient(app)
+        self.assertEqual(client.get("/").status_code, 200)
+        self.assertEqual(client.get("/health").status_code, 200)
+
+    def test_valid_token_passes_the_auth_dependency(self):
+        from fastapi.testclient import TestClient
+
+        token = create_access_token(
+            user_id=3, email="a@b.co", role="analyst", name="A B"
+        )
+        client = TestClient(app)
+        response = client.get(
+            "/auth/me", headers={"Authorization": f"Bearer {token}"}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json()["user"]["email"], "a@b.co")
+
 
 if __name__ == "__main__":
     unittest.main()

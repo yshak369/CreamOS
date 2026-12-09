@@ -8,7 +8,6 @@ env/
 # Environment variables
 .env
 .env.*
-!.env.example
 
 # IDE
 .vscode/
@@ -28,3 +27,9 @@ Thumbs.db
 # Secrets
 secrets/
 credentials/
+
+# Keep the example env file
+!.env.example
+
+# Test cache
+.pytest_cache/

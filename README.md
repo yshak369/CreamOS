@@ -1,82 +1,165 @@
 # CreamOS
 
-CreamOS is an end-to-end **E-commerce Business Intelligence Platform** built with **FastAPI**, **PostgreSQL**, **React**, and **Recharts**. It turns raw orders, line items, payments, shipping fees, and advertising expenses into real-time profit, channel, product, and customer retention analytics.
+CreamOS is an end-to-end **E-commerce Business Intelligence Platform** built for a real-world e-commerce business (CreamXEmirates). It turns raw orders, line items, payments, shipping, advertising and other expenses into real-time profit, channel, product and customer-retention analytics, behind JWT authentication.
+
+Built with **FastAPI**, **PostgreSQL**, **React + Recharts**, **Docker Compose** and deployable to **Google Cloud Run**.
 
 ## Key Features
 
-- **JWT Authentication (`PyJWT` + `bcrypt`)**: Secure `/auth/register`, `/auth/login`, and `/auth/me` endpoints with Bearer token protection on all business and analytics routes, plus a one-click seeded Demo Owner login (`demo@creamos.io` / `Demo@1234`) for reviewers.
-- **SQL-Backed Profit & Analytics Engine**:
-  - Net profit calculation subtracting COGS, shipping, Meta Ads spend, and payment gateway fees (`GET /analytics/summary`, `/analytics/monthly`, `/analytics/daily`).
-  - Sales channel performance & profitability (`GET /analytics/channels`, `/analytics/channel-profit`).
-  - Product revenue & gross margin breakdown (`GET /analytics/products`).
-  - Customer LTV and repeat purchase retention rate (`GET /analytics/customers`, `/analytics/customer-retention`).
-- **Interactive React + Recharts Dashboard**:
-  - KPI overview cards, P&L cost waterfall, top product margin progress, and customer retention metrics.
-  - **Monthly Revenue vs. Net Profit** area chart and **Channel Revenue vs. Profit Before Ads** bar chart powered by Recharts.
-- **Structured Request Logging**: Request-ID correlation (`X-Request-ID`), latency timing, and configurable text/JSON log output (`LOG_FORMAT=json` for Cloud Run).
-- **Docker Compose & Google Cloud Run Ready**: Multi-container local stack with auto-seeded PostgreSQL plus Cloud Run build and deploy scripts.
-- **Postman Collection**: Ready-to-import collection and environment under `postman/` with automatic JWT capture on login.
+- **JWT authentication (`PyJWT` + `bcrypt`):** `/auth/register`, `/auth/login`, `/auth/me`. Every business and analytics endpoint requires a Bearer token. A one-click seeded **Demo Owner** login (`demo@creamos.io` / `Demo@1234`) lets reviewers explore the app.
+- **SQL profit and analytics engine:** net profit after product cost, shipping, payment fees, ads, other expenses and return (RTO) shipping losses; daily/monthly P&L; channel profitability; product margins; customer value and repeat-purchase rate.
+- **Validated API:** Pydantic models with allowed order/payment statuses, order-total checks, connection pooling and consistent database error handling.
+- **React + Recharts dashboard:** KPI cards, profit breakdown, top product, retention, plus a **Monthly Revenue vs. Net Profit** area chart and a **Channel Performance** bar chart.
+- **Structured logging:** per-request `X-Request-ID`, latency timing, text logs locally and JSON logs on Cloud Run (`LOG_FORMAT=json`).
+- **Docker Compose:** PostgreSQL (auto-seeded), API and frontend with one command.
+- **Cloud Run deploy scripts** and a **Postman collection** that captures the JWT automatically.
+- **Tests:** database-backed API tests plus auth/logging unit tests.
 
----
+## Technology Stack
 
-## Tech Stack
-
-- **Backend:** Python 3.11, FastAPI, Psycopg2, PyJWT, bcrypt, Uvicorn
-- **Database:** PostgreSQL 16 (`database/schema.sql`, `database/seed.sql`)
+- **Database:** PostgreSQL 16
+- **Backend:** Python 3.11, FastAPI, psycopg2, Pydantic, PyJWT, bcrypt
 - **Frontend:** React 19, Vite, Recharts, Nginx (production container)
-- **DevOps & Tooling:** Docker, Docker Compose, Google Cloud Run, Cloud Build, Postman
+- **DevOps:** Docker, Docker Compose, Google Cloud Run, Cloud Build, Postman
+- **Testing:** pytest
+- **Planned:** Pandas, Scikit-learn, LLMs, RAG, Shopify API, Meta Ads API, Razorpay API
 
----
+## Project Structure
+
+```
+backend/
+  main.py           App setup, CORS, logging middleware, error handling, router wiring
+  auth.py           Password hashing and JWT helpers, get_current_user dependency
+  database.py       Connection pool, transaction helper, auth schema bootstrap
+  logging_config.py Text/JSON logging with request ids
+  schemas.py        Request models and allowed status values
+  queries.py        Shared analytics SQL ("valid orders", profit and loss)
+  routers/          auth, customers, products, orders, payments, expenses, analytics
+  tests/            Auth and logging unit tests (no database needed)
+database/
+  schema.sql        Full schema for a new database
+  seed.sql          Sample e-commerce data and demo user
+  migrations/       Upgrades for an existing database
+frontend/           React dashboard (login, KPIs, Recharts)
+tests/              API tests (run against a throwaway database)
+deploy/             Cloud Build configs and Cloud Run deploy scripts
+postman/            Postman collection and environment
+docker-compose.yml  Local full-stack environment
+```
 
 ## Quick Start with Docker Compose
 
-1. Copy the example environment file (optional — defaults work out of the box for local Docker):
-   ```bash
-   cp .env.example .env
-   ```
-2. Start PostgreSQL (auto-initialized with schema + sample e-commerce data), FastAPI, and the React frontend:
-   ```bash
-   docker compose up --build
-   ```
-3. Open the app:
-   - **Dashboard:** http://localhost:5173
-   - **API Docs (Swagger):** http://127.0.0.1:8000/docs
-   - **Demo Login:** `demo@creamos.io` / `Demo@1234`
+```bash
+docker compose up --build
+```
 
----
+This starts PostgreSQL (initialised with `schema.sql` and `seed.sql`), the API and the frontend.
+
+- **Dashboard:** http://localhost:5173
+- **API docs (Swagger):** http://127.0.0.1:8000/docs
+- **Demo login:** `demo@creamos.io` / `Demo@1234`
+
+Copying `.env.example` to `.env` is optional; the defaults work for local Docker. Useful commands: `docker compose up -d`, `docker compose logs -f backend`, `docker compose down` (add `-v` to wipe the database).
 
 ## Local Development (Without Docker)
 
 ### 1. Database
-Ensure PostgreSQL is running and initialize the schema + sample data:
+
+New database:
+
 ```bash
-psql -U postgres -d creamos -f database/schema.sql
-psql -U postgres -d creamos -f database/seed.sql
+createdb creamos
+psql -d creamos -f database/schema.sql
+psql -d creamos -f database/seed.sql      # optional sample data and demo user
 ```
 
+Existing database created from an older `schema.sql`: run the migrations instead (safe to run more than once):
+
+```bash
+psql -d creamos -f database/migrations/001_sync_schema_with_backend.sql
+```
+
+The API creates the `users` table and the demo owner automatically on startup if they are missing.
+
 ### 2. Backend
+
 ```bash
 python -m venv .venv
-# Windows: .venv\Scripts\activate  |  macOS/Linux: source .venv/bin/activate
+.venv\Scripts\activate          # Windows  (macOS/Linux: source .venv/bin/activate)
 pip install -r requirements.txt
+copy .env.example .env          # macOS/Linux: cp .env.example .env, then edit it
 uvicorn backend.main:app --reload
 ```
 
+Run `uvicorn` from the project root (not from inside `backend/`). The API runs at http://127.0.0.1:8000 and interactive docs are at http://127.0.0.1:8000/docs.
+
 ### 3. Frontend
+
 ```bash
 cd frontend
 npm install
 npm run dev
 ```
 
----
+The dashboard runs at http://localhost:5173. Set `VITE_API_BASE_URL` if the API is not on `http://127.0.0.1:8000`.
+
+### 4. Tests
+
+```bash
+pip install -r requirements-dev.txt
+pytest backend/tests                      # auth and logging unit tests, no database needed
+```
+
+The API tests in `tests/` wipe their database, so they only run against the one named in `TEST_DB_NAME`:
+
+```bash
+createdb creamos_test
+set TEST_DB_NAME=creamos_test   # macOS/Linux: export TEST_DB_NAME=creamos_test
+pytest tests
+```
+
+## How the numbers are calculated
+
+- **Valid (sales) order:** has a payment with status `Paid` and an order status other than `Cancelled`, `Refunded`, `Returned` or `RTO`.
+- **Revenue:** quantity × unit price − discount, over valid orders. Shipping is treated as the seller's cost, not charged to the customer.
+- **Net profit:** revenue − product cost − shipping − payment gateway fees − ads − other expenses − return shipping loss.
+- **Ads:** expenses in the categories `Meta Ads`, `Google Ads` or `Advertising` (any capitalisation). Every other category counts as **other expenses**.
+- **Return shipping loss:** the shipping cost of orders marked `Returned` or `RTO`. Record any extra return courier charges as an expense.
+
+Status values are matched case-insensitively and stored in a standard spelling:
+
+- **Order status:** Placed, Confirmed, Processing, Shipped, Delivered, Cancelled, Returned, RTO, Refunded
+- **Payment status:** Paid, Pending, Failed, Refunded
+
+When a `Paid` payment is recorded for an order (for example cash collected on a COD order), the order's payment status is updated to `Paid`.
+
+## API Overview
+
+`/`, `/health`, `/test-db` and `/auth/*` are public. Everything else needs an `Authorization: Bearer <token>` header (get one from `POST /auth/login`).
+
+| Method | Endpoint | Purpose |
+| --- | --- | --- |
+| POST | `/auth/register`, `/auth/login` | Create an account / sign in and receive a JWT |
+| GET | `/auth/me` | Current user from the token |
+| POST / GET | `/customers` | Add / list customers |
+| POST / GET | `/products` | Add / list products |
+| POST / GET | `/orders` | Create an order (items + optional payment) / list orders |
+| POST / GET | `/payments` | Record / list payments |
+| POST / GET | `/expenses` | Record / list expenses |
+| GET | `/analytics/summary` | Profit and loss for a period |
+| GET | `/analytics/monthly`, `/analytics/daily` | Profit and loss by month / day |
+| GET | `/analytics/channels`, `/analytics/channel-profit` | Sales and profit by channel, incl. return rate |
+| GET | `/analytics/products` | Product revenue and margin |
+| GET | `/analytics/customers`, `/analytics/customer-retention` | Customer value and repeat rate |
+
+Analytics endpoints accept optional `start_date` and `end_date` (YYYY-MM-DD, inclusive). When creating an order, `unit_price` and `unit_cost` may be left out to use the product's current prices.
 
 ## Deploying to Google Cloud Run
 
-Prerequisites: [Google Cloud CLI (`gcloud`)](https://cloud.google.com/sdk/docs/install) installed and authenticated, plus a hosted PostgreSQL database (such as **Neon**, **Supabase**, or **Cloud SQL**).
+Prerequisites: the [Google Cloud CLI (`gcloud`)](https://cloud.google.com/sdk/docs/install), authenticated, and a hosted PostgreSQL database (Neon, Supabase or Cloud SQL).
 
-1. Initialize your hosted PostgreSQL database with `database/schema.sql` and `database/seed.sql`.
-2. Deploy both `creamos-api` and `creamos-web` using the included script:
+1. Run `database/schema.sql` and `database/seed.sql` against the hosted database.
+2. Deploy the API and the frontend:
 
 **PowerShell (Windows):**
 ```powershell
@@ -94,19 +177,37 @@ JWT_SECRET_KEY="YOUR_LONG_RANDOM_SECRET" \
 ./deploy/cloudrun-deploy.sh
 ```
 
-The script outputs the live **Frontend URL** and **Backend API URL** and automatically sets `CORS_ORIGINS` on the API service.
-
----
+The script prints the live **frontend URL** and **API URL** and sets `CORS_ORIGINS` on the API service.
 
 ## Postman Collection
 
-1. Import [CreamOS.postman_collection.json](postman/CreamOS.postman_collection.json) and [CreamOS.postman_environment.json](postman/CreamOS.postman_environment.json) into Postman.
-2. Run **Authentication -> Login (Demo Owner - Auto Saves JWT)**; its test script automatically stores `access_token` for all protected endpoints.
+1. Import [CreamOS.postman_collection.json](postman/CreamOS.postman_collection.json) and [CreamOS.postman_environment.json](postman/CreamOS.postman_environment.json).
+2. Run **Authentication -> Login (Demo Owner - Auto Saves JWT)**; its test script stores `access_token` for all protected endpoints.
 
----
+## Current Progress
 
-## Future Roadmap
+- [x] PostgreSQL database and schema
+- [x] Revenue, cost, shipping, fee and full profit calculation
+- [x] FastAPI backend and REST APIs
+- [x] Analytics layer (summary, daily, monthly, channels, products, customers, retention)
+- [x] Business dashboard (React) with Recharts trend and channel charts
+- [x] JWT authentication and seeded demo account
+- [x] Request logging
+- [x] Docker Compose and Cloud Run deploy scripts
+- [x] Postman collection
+- [x] Automated tests
 
-- External data connectors (Shopify, Meta Ads, Razorpay webhooks)
-- Customer segmentation & repeat-purchase ML models (Scikit-learn)
-- Natural-language AI Business Analyst (LLM + SQL/RAG)
+### Upcoming
+
+- [ ] Live deployment link
+- [ ] Shopify integration
+- [ ] Meta Ads integration
+- [ ] Razorpay integration
+- [ ] Customer segmentation
+- [ ] Machine learning
+- [ ] RAG system
+- [ ] AI Business Analyst
+
+## Vision
+
+CreamOS is being developed as a production-oriented portfolio project using real business requirements and real-world e-commerce data structures. The long-term goal is an intelligent system that can understand the business, analyze its performance, identify problems, and recommend actions.
