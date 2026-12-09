@@ -1,37 +1,92 @@
-
 import './App.css'
 import { useEffect, useState } from 'react'
-import { fetchAnalytics } from './api'
+import { clearAuth, fetchAnalytics, getStoredAuth } from './api'
+import { AnalyticsCharts } from './components/AnalyticsCharts'
+import { LoginView } from './components/LoginView'
 
 function App() {
+  const [auth, setAuth] = useState(() => getStoredAuth())
   const [summary, setSummary] = useState(null)
-  const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
 
   const [orderMetrics, setOrderMetrics] = useState(null)
   const [productMetrics, setProductMetrics] = useState(null)
   const [customerMetrics, setCustomerMetrics] = useState(null)
+  const [monthlyMetrics, setMonthlyMetrics] = useState([])
+  const [channelMetrics, setChannelMetrics] = useState([])
 
   useEffect(() => {
-  Promise.all([
-    fetchAnalytics('/analytics/summary'),
-    fetchAnalytics('/analytics/orders'),
-    fetchAnalytics('/analytics/products'),
-    fetchAnalytics('/analytics/customer-retention'),
-  ])
-    .then(([summaryData, orderData, productData, customerData]) => {
-      setSummary(summaryData)
-      setOrderMetrics(orderData)
-      setProductMetrics(productData)
-      setCustomerMetrics(customerData)
-    })
-    .catch((err) => {
-      console.error('Analytics loading failed:', err)
-      setError('Unable to load analytics. Check your backend.')
-    })
-    .finally(() => setLoading(false))
-    }, [])
+    if (!auth?.token) return
 
+    let active = true
+
+    Promise.all([
+      fetchAnalytics('/analytics/summary'),
+      fetchAnalytics('/analytics/orders'),
+      fetchAnalytics('/analytics/products'),
+      fetchAnalytics('/analytics/customer-retention'),
+      fetchAnalytics('/analytics/monthly'),
+      fetchAnalytics('/analytics/channel-profit'),
+    ])
+      .then(
+        ([
+          summaryData,
+          orderData,
+          productData,
+          customerData,
+          monthlyData,
+          channelData,
+        ]) => {
+          if (!active) return
+          setError('')
+          setSummary(summaryData)
+          setOrderMetrics(orderData)
+          setProductMetrics(productData)
+          setCustomerMetrics(customerData)
+          setMonthlyMetrics(monthlyData.monthly || [])
+          setChannelMetrics(channelData.channels || [])
+        }
+      )
+      .catch((err) => {
+        if (!active) return
+        if (err.status === 401) {
+          setAuth(null)
+          return
+        }
+        console.error('Analytics loading failed:', err)
+        setError('Unable to load analytics. Check your backend connection.')
+      })
+
+    return () => {
+      active = false
+    }
+  }, [auth?.token])
+
+  function handleAuthSuccess(nextAuth) {
+    setError('')
+    setSummary(null)
+    setAuth(nextAuth)
+  }
+
+  function handleLogout() {
+    clearAuth()
+    setAuth(null)
+    setError('')
+    setSummary(null)
+    setOrderMetrics(null)
+    setProductMetrics(null)
+    setCustomerMetrics(null)
+    setMonthlyMetrics([])
+    setChannelMetrics([])
+  }
+
+  if (!auth?.token) {
+    return <LoginView onAuthSuccess={handleAuthSuccess} />
+  }
+
+  const loading = summary === null && !error
+
+  const userInitial = (auth.user?.name || 'C').charAt(0).toUpperCase()
 
   const metrics = [
     {
@@ -69,7 +124,6 @@ function App() {
     },
   ]
 
-
   return (
     <div className="app">
       <aside className="sidebar">
@@ -84,6 +138,7 @@ function App() {
         <p className="nav-heading">WORKSPACE</p>
         <nav>
           <a className="nav-item active" href="#overview">Overview</a>
+          <a className="nav-item" href="#trends">Trends & Channels</a>
           <a className="nav-item" href="#sales">Sales Analytics</a>
           <a className="nav-item" href="#products">Products</a>
           <a className="nav-item" href="#customers">Customers</a>
@@ -92,7 +147,7 @@ function App() {
         <div className="sidebar-footer">
           <span className="status-dot" />
           CreamXEmirates
-          <small>Business workspace</small>
+          <small>JWT secured · PostgreSQL</small>
         </div>
       </aside>
 
@@ -100,31 +155,40 @@ function App() {
         <header className="topbar">
           <div>
             <p className="eyebrow">BUSINESS OVERVIEW</p>
-            <h1>Good morning.</h1>
+            <h1>Welcome back, {auth.user?.name || 'Owner'}.</h1>
             <p className="subtitle">
-              Here's how your business is performing.
+              Here's how your business is performing across channels.
             </p>
           </div>
-          <div className="profile">
-            <div className="profile-avatar">V</div>
-            <div>
-              <strong>Business Owner</strong>
-              <span>CreamXEmirates</span>
+          <div className="topbar-actions">
+            <div className="profile">
+              <div className="profile-avatar">{userInitial}</div>
+              <div>
+                <strong>{auth.user?.name || 'Business Owner'}</strong>
+                <span>{auth.user?.email || 'CreamXEmirates'}</span>
+              </div>
             </div>
+            <button
+              type="button"
+              className="btn-logout"
+              onClick={handleLogout}
+            >
+              Sign out
+            </button>
           </div>
         </header>
 
         <section className="section-heading">
           <div>
             <h2>Performance overview</h2>
-            <p>Your current analytics snapshot</p>
+            <p>Real-time profit & order metrics from PostgreSQL</p>
           </div>
-          <span className="period-badge">All-time sample data</span>
+          <span className="period-badge">All-time workspace data</span>
         </section>
 
-
         {loading && <p>Loading business analytics...</p>}
-        {error && <p role="alert">{error}</p>}
+        {error && <p className="auth-error" role="alert">{error}</p>}
+
         <section className="metrics-grid">
           {metrics.map((metric) => (
             <article className="metric-card" key={metric.label}>
@@ -134,6 +198,11 @@ function App() {
             </article>
           ))}
         </section>
+
+        <AnalyticsCharts
+          monthlyData={monthlyMetrics}
+          channelData={channelMetrics}
+        />
 
         <section className="content-grid">
           <article className="panel" id="sales">
@@ -145,37 +214,35 @@ function App() {
               <span className="panel-icon">₹</span>
             </div>
 
-            
-          <div className="profit-row">
-            <span>Revenue</span>
-            <strong>₹{Number(summary?.revenue ?? 0).toLocaleString('en-IN')}</strong>
-          </div>
+            <div className="profit-row">
+              <span>Revenue</span>
+              <strong>₹{Number(summary?.revenue ?? 0).toLocaleString('en-IN')}</strong>
+            </div>
 
-          <div className="profit-row">
-            <span>Product costs</span>
-            <strong>− ₹{Number(summary?.product_cost ?? 0).toLocaleString('en-IN')}</strong>
-          </div>
+            <div className="profit-row">
+              <span>Product costs</span>
+              <strong>− ₹{Number(summary?.product_cost ?? 0).toLocaleString('en-IN')}</strong>
+            </div>
 
-          <div className="profit-row">
-            <span>Shipping</span>
-            <strong>− ₹{Number(summary?.shipping ?? 0).toLocaleString('en-IN')}</strong>
-          </div>
+            <div className="profit-row">
+              <span>Shipping</span>
+              <strong>− ₹{Number(summary?.shipping ?? 0).toLocaleString('en-IN')}</strong>
+            </div>
 
-          <div className="profit-row">
-            <span>Advertising</span>
-            <strong>− ₹{Number(summary?.ads ?? 0).toLocaleString('en-IN')}</strong>
-          </div>
+            <div className="profit-row">
+              <span>Advertising</span>
+              <strong>− ₹{Number(summary?.ads ?? 0).toLocaleString('en-IN')}</strong>
+            </div>
 
-          <div className="profit-row">
-            <span>Payment fees</span>
-            <strong>− ₹{Number(summary?.payment_fees ?? 0).toLocaleString('en-IN')}</strong>
-          </div>
+            <div className="profit-row">
+              <span>Payment fees</span>
+              <strong>− ₹{Number(summary?.payment_fees ?? 0).toLocaleString('en-IN')}</strong>
+            </div>
 
-          <div className="profit-total">
-            <span>Net profit</span>
-            <strong>₹{Number(summary?.net_profit ?? 0).toLocaleString('en-IN')}</strong>
-          </div>
-
+            <div className="profit-total">
+              <span>Net profit</span>
+              <strong>₹{Number(summary?.net_profit ?? 0).toLocaleString('en-IN')}</strong>
+            </div>
           </article>
 
           <article className="panel" id="products">
@@ -188,25 +255,20 @@ function App() {
             </div>
 
             <div className="product-card">
-              
-              <div className="product-card">
-                <div className="product-icon">C</div>
-                <div className="product-info">
-                  <strong>
-                    {productMetrics?.products?.[0]?.product ?? 'Loading...'}
-                  </strong>
-                  <span>
-                    {productMetrics?.products?.[0]?.units_sold ?? 0} units sold
-                  </span>
-                </div>
-                <span className="product-revenue">
-                  ₹{Number(productMetrics?.products?.[0]?.revenue ?? 0).toLocaleString('en-IN')}
+              <div className="product-icon">C</div>
+              <div className="product-info">
+                <strong>
+                  {productMetrics?.products?.[0]?.product ?? 'No product data'}
+                </strong>
+                <span>
+                  {productMetrics?.products?.[0]?.units_sold ?? 0} units sold
                 </span>
               </div>
-
+              <span className="product-revenue">
+                ₹{Number(productMetrics?.products?.[0]?.revenue ?? 0).toLocaleString('en-IN')}
+              </span>
             </div>
 
-            
             <div className="margin-label">
               <span>Product margin</span>
               <strong>
@@ -239,7 +301,6 @@ function App() {
           </article>
         </section>
 
-        
         <section className="panel customer-panel" id="customers">
           <div className="panel-heading">
             <div>
@@ -280,10 +341,9 @@ function App() {
           </div>
         </section>
 
-
         <footer>
           CreamOS · Built for smarter business decisions
-          <span>Dashboard preview · Sample values</span>
+          <span>FastAPI · PostgreSQL · React · Recharts</span>
         </footer>
       </main>
     </div>

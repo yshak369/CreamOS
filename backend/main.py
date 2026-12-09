@@ -1,22 +1,109 @@
+from contextlib import asynccontextmanager
 from datetime import date
-from fastapi import FastAPI
-from pydantic import BaseModel
-from .database import get_connection
-from fastapi import FastAPI, HTTPException
-from fastapi.middleware.cors import CORSMiddleware
+import logging
+import os
+import time
+import uuid
 
-app = FastAPI()
+from fastapi import Depends, FastAPI, HTTPException, Request, status
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
+from pydantic import BaseModel
+
+from .auth import (
+    create_access_token,
+    get_current_user,
+    hash_password,
+    verify_password,
+    warn_if_default_secret,
+)
+from .database import ensure_auth_schema, get_connection
+from .logging_config import request_id_ctx, setup_logging
+
+logger = logging.getLogger("creamos.api")
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    setup_logging()
+    warn_if_default_secret()
+    ensure_auth_schema()
+    logger.info("CreamOS API startup complete")
+    yield
+    logger.info("CreamOS API shutting down")
+
+
+app = FastAPI(title="CreamOS API", version="1.1.0", lifespan=lifespan)
+
+default_origins = [
+    "http://localhost:5173",
+    "http://127.0.0.1:5173",
+    "http://localhost:3000",
+    "http://127.0.0.1:3000",
+    "http://localhost:8080",
+    "http://127.0.0.1:8080",
+]
+extra_origins = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", "").split(",")
+    if origin.strip()
+]
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-    ],
+    allow_origins=list(dict.fromkeys(default_origins + extra_origins)),
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def request_logging_middleware(request: Request, call_next):
+    request_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+    token = request_id_ctx.set(request_id)
+    started_at = time.perf_counter()
+
+    try:
+        response = await call_next(request)
+    except Exception:
+        elapsed_ms = (time.perf_counter() - started_at) * 1000
+        logger.exception(
+            "Unhandled error on %s %s (%.2fms)",
+            request.method,
+            request.url.path,
+            elapsed_ms,
+        )
+        return JSONResponse(
+            status_code=500,
+            content={"detail": "Internal server error", "request_id": request_id},
+            headers={"X-Request-ID": request_id},
+        )
+    finally:
+        request_id_ctx.reset(token)
+
+    elapsed_ms = (time.perf_counter() - started_at) * 1000
+    response.headers["X-Request-ID"] = request_id
+    logger.info(
+        "%s %s -> %d (%.2fms)",
+        request.method,
+        request.url.path,
+        response.status_code,
+        elapsed_ms,
+    )
+    return response
+
+
+class UserRegister(BaseModel):
+    name: str
+    email: str
+    password: str
+
+
+class UserLogin(BaseModel):
+    email: str
+    password: str
+
 
 class CustomerCreate(BaseModel):
     name: str
@@ -62,8 +149,123 @@ class OrderCreate(BaseModel):
 
 
 
+@app.post("/auth/register", status_code=status.HTTP_201_CREATED)
+def register_user(payload: UserRegister):
+    name = payload.name.strip()
+    email = payload.email.strip().lower()
+
+    if not name:
+        raise HTTPException(status_code=400, detail="Name is required")
+    if "@" not in email or "." not in email.split("@")[-1]:
+        raise HTTPException(status_code=400, detail="Valid email is required")
+    if len(payload.password) < 6:
+        raise HTTPException(
+            status_code=400,
+            detail="Password must be at least 6 characters",
+        )
+
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute("SELECT user_id FROM users WHERE email = %s;", (email,))
+        if cursor.fetchone() is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An account with this email already exists",
+            )
+
+        password_hash = hash_password(payload.password)
+        cursor.execute(
+            """
+            INSERT INTO users (name, email, password_hash, role)
+            VALUES (%s, %s, %s, %s)
+            RETURNING user_id, role;
+            """,
+            (name, email, password_hash, "analyst"),
+        )
+        user_id, role = cursor.fetchone()
+        connection.commit()
+
+        access_token = create_access_token(
+            user_id=user_id, email=email, role=role, name=name
+        )
+        logger.info("Registered new user user_id=%s email=%s", user_id, email)
+        return {
+            "access_token": access_token,
+            "token_type": "bearer",
+            "user": {
+                "user_id": user_id,
+                "name": name,
+                "email": email,
+                "role": role,
+            },
+        }
+    except HTTPException:
+        connection.rollback()
+        raise
+    except Exception:
+        connection.rollback()
+        raise
+    finally:
+        cursor.close()
+        connection.close()
+
+
+@app.post("/auth/login")
+def login_user(payload: UserLogin):
+    email = payload.email.strip().lower()
+    connection = get_connection()
+    cursor = connection.cursor()
+
+    try:
+        cursor.execute(
+            """
+            SELECT user_id, name, email, password_hash, role
+            FROM users
+            WHERE email = %s;
+            """,
+            (email,),
+        )
+        row = cursor.fetchone()
+        if row is None or not verify_password(payload.password, row[3]):
+            logger.warning("Failed login attempt for email=%s", email)
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid email or password",
+                headers={"WWW-Authenticate": "Bearer"},
+            )
+
+        user_id, name, user_email, _password_hash, role = row
+        access_token = create_access_token(
+            user_id=user_id, email=user_email, role=role, name=name
+        )
+        logger.info("User logged in user_id=%s email=%s", user_id, user_email)
+        return {
+            "access_token": access_token,
+            "token_type": "bearer",
+            "user": {
+                "user_id": user_id,
+                "name": name,
+                "email": user_email,
+                "role": role,
+            },
+        }
+    finally:
+        cursor.close()
+        connection.close()
+
+
+@app.get("/auth/me")
+def get_me(current_user: dict = Depends(get_current_user)):
+    return {"user": current_user}
+
+
 @app.post("/customers")
-def create_customer(customer: CustomerCreate):
+def create_customer(
+    customer: CustomerCreate,
+    current_user: dict = Depends(get_current_user),
+):
     connection = get_connection()
     cursor = connection.cursor()
 
@@ -91,7 +293,10 @@ def create_customer(customer: CustomerCreate):
     }
 
 @app.post("/payments")
-def create_payment(payment: PaymentCreate):
+def create_payment(
+    payment: PaymentCreate,
+    current_user: dict = Depends(get_current_user),
+):
     connection = get_connection()
     cursor = connection.cursor()
 
@@ -139,6 +344,11 @@ def home():
     return {"message": "CreamOS API is running"}
 
 
+@app.get("/health")
+def health_check():
+    return {"status": "ok", "service": "creamos-api"}
+
+
 @app.get("/test-db")
 def test_db():
     connection = get_connection()
@@ -149,7 +359,10 @@ def test_db():
 
 
 @app.post("/orders")
-def create_order(order: OrderCreate):
+def create_order(
+    order: OrderCreate,
+    current_user: dict = Depends(get_current_user),
+):
     connection = get_connection()
     cursor = connection.cursor()
 
@@ -272,7 +485,7 @@ def create_order(order: OrderCreate):
 
 
 @app.get("/customers")
-def get_customers():
+def get_customers(current_user: dict = Depends(get_current_user)):
     connection = get_connection()
     cursor = connection.cursor()
 
@@ -306,7 +519,7 @@ def get_customers():
     return {"customers": customers_data}
 
 @app.get("/products")
-def get_products():
+def get_products(current_user: dict = Depends(get_current_user)):
 
     connection = get_connection()
     cursor = connection.cursor()
@@ -339,7 +552,7 @@ def get_products():
     return {"products": products_data}
 
 @app.get("/payments")
-def get_payments():
+def get_payments(current_user: dict = Depends(get_current_user)):
     conn = get_connection()
     cur = conn.cursor()
 
@@ -377,7 +590,7 @@ def get_payments():
     ]
 
 @app.get("/expenses")
-def get_expenses():
+def get_expenses(current_user: dict = Depends(get_current_user)):
     connection = get_connection()
     cursor = connection.cursor()
 
@@ -415,7 +628,8 @@ def get_expenses():
 @app.get("/analytics/monthly")
 def get_monthly_analytics(
     start_date: date = None,
-    end_date: date = None
+    end_date: date = None,
+    current_user: dict = Depends(get_current_user),
 ):
     connection = get_connection()
     cursor = connection.cursor()
@@ -552,7 +766,7 @@ def get_monthly_analytics(
 
 
 @app.get("/analytics/channels")
-def get_channel_metrics():
+def get_channel_metrics(current_user: dict = Depends(get_current_user)):
     connection = get_connection()
     cursor = connection.cursor()
 
@@ -613,7 +827,7 @@ def get_channel_metrics():
 
 
 @app.get("/analytics/channel-profit")
-def get_channel_profit():
+def get_channel_profit(current_user: dict = Depends(get_current_user)):
     connection = get_connection()
     cursor = connection.cursor()
 
@@ -693,7 +907,11 @@ def get_channel_profit():
 
 
 @app.get("/analytics/daily")
-def get_daily_metrics(start_date: date = None, end_date: date = None):
+def get_daily_metrics(
+    start_date: date = None,
+    end_date: date = None,
+    current_user: dict = Depends(get_current_user),
+):
     connection = get_connection()
     cursor = connection.cursor()
 
@@ -811,7 +1029,7 @@ def get_daily_metrics(start_date: date = None, end_date: date = None):
 
 
 @app.get("/analytics/orders")
-def get_order_metrics():
+def get_order_metrics(current_user: dict = Depends(get_current_user)):
     connection = get_connection()
     cursor = connection.cursor()
 
@@ -861,7 +1079,8 @@ def get_order_metrics():
 @app.get("/analytics/products")
 def get_product_analytics(
     start_date: date = None,
-    end_date: date = None
+    end_date: date = None,
+    current_user: dict = Depends(get_current_user),
 ):
     connection = get_connection()
     cursor = connection.cursor()
@@ -938,7 +1157,8 @@ def get_product_analytics(
 @app.get("/analytics/customers")
 def get_customer_analytics(
     start_date: date = None,
-    end_date: date = None
+    end_date: date = None,
+    current_user: dict = Depends(get_current_user),
 ):
     connection = get_connection()
     cursor = connection.cursor()
@@ -1008,7 +1228,8 @@ def get_customer_analytics(
 @app.get("/analytics/customer-retention")
 def get_customer_retention(
     start_date: date = None,
-    end_date: date = None
+    end_date: date = None,
+    current_user: dict = Depends(get_current_user),
 ):
     connection = get_connection()
     cursor = connection.cursor()
@@ -1090,7 +1311,8 @@ def get_customer_retention(
 @app.get("/analytics/summary")
 def get_analytics_summary(
     start_date: date = None,
-    end_date: date = None
+    end_date: date = None,
+    current_user: dict = Depends(get_current_user),
 ):
     connection = get_connection()
     cursor = connection.cursor()
