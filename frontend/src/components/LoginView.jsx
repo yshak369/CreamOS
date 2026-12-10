@@ -111,7 +111,7 @@ export function LoginView({ onAuthSuccess }) {
 
           <button className="btn-primary" type="submit" disabled={submitting}>
             {submitting
-              ? 'Authenticating...'
+              ? 'Signing in (waking free API if idle)...'
               : mode === 'login'
                 ? 'Sign in'
                 : 'Create account'}
@@ -128,7 +128,9 @@ export function LoginView({ onAuthSuccess }) {
           onClick={handleDemoLogin}
           disabled={submitting}
         >
-          Sign in as Demo Owner ({DEMO_EMAIL})
+          {submitting
+            ? 'Waking API & signing in...'
+            : `Sign in as Demo Owner (${DEMO_EMAIL})`}
         </button>
 
         <p className="auth-hint">

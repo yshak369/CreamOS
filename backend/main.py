@@ -33,10 +33,16 @@ app = FastAPI(title="CreamOS API", version="1.1.0", lifespan=lifespan)
 cors_origins = os.getenv(
     "CORS_ORIGINS", "http://localhost:5173,http://127.0.0.1:5173"
 )
+cors_origin_regex = os.getenv("CORS_ORIGIN_REGEX") or None
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in cors_origins.split(",") if origin.strip()],
+    allow_origins=[
+        origin.strip().rstrip("/")
+        for origin in cors_origins.split(",")
+        if origin.strip()
+    ],
+    allow_origin_regex=cors_origin_regex,
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],

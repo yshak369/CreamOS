@@ -33,3 +33,4 @@ credentials/
 
 # Test cache
 .pytest_cache/
+.neon

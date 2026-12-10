@@ -154,6 +154,16 @@ When a `Paid` payment is recorded for an order (for example cash collected on a 
 
 Analytics endpoints accept optional `start_date` and `end_date` (YYYY-MM-DD, inclusive). When creating an order, `unit_price` and `unit_cost` may be left out to use the product's current prices.
 
+## Deploying for Free (Render + Vercel + Neon — No Credit Card)
+
+1. **Database (Neon):** Create a free project on [Neon](https://neon.tech) and run `database/schema.sql` and `database/seed.sql`.
+2. **Backend API (Render):**
+   - On [Render](https://dashboard.render.com), click **New -> Blueprint** and connect your GitHub repo (`render.yaml` configures the Docker service in Singapore automatically).
+   - Paste your Neon `DATABASE_URL` when prompted and deploy. Copy the live Render URL (e.g. `https://creamos-api.onrender.com`).
+3. **Frontend (Vercel):**
+   - On [Vercel](https://vercel.com/new), import the same GitHub repo and set **Root Directory** to `frontend`.
+   - Add Environment Variable `VITE_API_BASE_URL` = your Render API URL, and click **Deploy**.
+
 ## Deploying to Google Cloud Run
 
 Prerequisites: the [Google Cloud CLI (`gcloud`)](https://cloud.google.com/sdk/docs/install), authenticated, and a hosted PostgreSQL database (Neon, Supabase or Cloud SQL).

@@ -1,12 +1,26 @@
 param(
     [Parameter(Mandatory = $true)][string]$ProjectId,
-    [Parameter(Mandatory = $true)][string]$DatabaseUrl,
-    [Parameter(Mandatory = $true)][string]$JwtSecretKey,
+    [string]$DatabaseUrl = "",
+    [string]$JwtSecretKey = "",
     [string]$Region = "asia-south1",
     [string]$RepoName = "creamos"
 )
 
 $ErrorActionPreference = "Stop"
+
+if (-not $DatabaseUrl -and (Test-Path ".env")) {
+    $DbLine = Get-Content ".env" | Where-Object { $_ -match '^DATABASE_URL=' } | Select-Object -First 1
+    if ($DbLine) {
+        $DatabaseUrl = ($DbLine -replace '^DATABASE_URL=', '').Trim().Trim('"').Trim("'")
+    }
+}
+if (-not $DatabaseUrl) {
+    throw "DATABASE_URL was not provided and could not be found in .env."
+}
+
+if (-not $JwtSecretKey) {
+    $JwtSecretKey = -join ((48..57) + (65..90) + (97..122) | Get-Random -Count 48 | ForEach-Object { [char]$_ })
+}
 
 $Registry = "$Region-docker.pkg.dev/$ProjectId/$RepoName"
 $ApiImage = "$Registry/creamos-api:latest"

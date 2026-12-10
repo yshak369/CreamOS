@@ -61,6 +61,22 @@ def get_connection():
     return psycopg2.connect(**_connection_settings())
 
 
+def _checkout_live_connection(pool):
+    """Return a live pooled connection, replacing sockets closed while idle (e.g. Neon scale-to-zero)."""
+    connection = pool.getconn()
+    if connection.closed != 0:
+        pool.putconn(connection, close=True)
+        return pool.getconn()
+    try:
+        with connection.cursor() as probe:
+            probe.execute("SELECT 1;")
+        connection.rollback()
+        return connection
+    except (psycopg2.OperationalError, psycopg2.InterfaceError):
+        pool.putconn(connection, close=True)
+        return pool.getconn()
+
+
 @contextmanager
 def get_cursor():
     """Yield a dict cursor inside one transaction.
@@ -69,7 +85,7 @@ def get_cursor():
     returns the connection to the pool.
     """
     pool = get_pool()
-    connection = pool.getconn()
+    connection = _checkout_live_connection(pool)
     broken = False
     try:
         with connection.cursor(cursor_factory=RealDictCursor) as cursor:

@@ -1,5 +1,6 @@
-const API_BASE_URL =
+const API_BASE_URL = (
   import.meta.env.VITE_API_BASE_URL || 'http://127.0.0.1:8000'
+).replace(/\/+$/, '')
 
 const TOKEN_STORAGE_KEY = 'creamos_access_token'
 const USER_STORAGE_KEY = 'creamos_user'
