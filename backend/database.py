@@ -21,7 +21,7 @@ _pool_lock = threading.Lock()
 def _connection_settings():
     # A single DATABASE_URL (used on Cloud Run / hosted Postgres) wins over
     # the individual DB_* variables (used locally and in Docker Compose).
-    database_url = os.getenv("DATABASE_URL")
+    database_url = os.getenv("DATABASE_URL", "").strip().strip('"').strip("'").strip()
     if database_url:
         return {"dsn": database_url}
 
