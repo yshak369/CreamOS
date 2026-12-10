@@ -8,8 +8,11 @@ analytics, which only count the canonical spelling.
 from datetime import datetime
 from decimal import Decimal
 from enum import Enum
+import re
 
 from pydantic import BaseModel, Field, field_validator
+
+EMAIL_RE = re.compile(r"^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 
 
 class _CaseInsensitiveEnum(str, Enum):
@@ -74,13 +77,21 @@ class _Stripped(BaseModel):
 
 class UserRegister(BaseModel):
     name: str = Field(min_length=1, max_length=100)
-    email: str = Field(min_length=3, max_length=150)
+    email: str = Field(min_length=5, max_length=150)
     password: str = Field(min_length=6, max_length=128)  # never stripped
 
     @field_validator("name", "email", mode="before")
     @classmethod
     def _strip(cls, value):
         return value.strip() if isinstance(value, str) else value
+
+    @field_validator("email")
+    @classmethod
+    def _validate_email(cls, value: str) -> str:
+        lowered = value.lower()
+        if not EMAIL_RE.match(lowered):
+            raise ValueError("Please provide a valid email address.")
+        return lowered
 
 
 class UserLogin(BaseModel):
@@ -91,6 +102,16 @@ class UserLogin(BaseModel):
     @classmethod
     def _strip(cls, value):
         return value.strip() if isinstance(value, str) else value
+
+
+class ProductUpdate(_Stripped):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    selling_price: Money | None = Field(default=None, ge=0, max_digits=10, decimal_places=2)
+    cost_price: Money | None = Field(default=None, ge=0, max_digits=10, decimal_places=2)
+
+
+class OrderStatusUpdate(_Stripped):
+    order_status: OrderStatus
 
 
 class CustomerCreate(_Stripped):

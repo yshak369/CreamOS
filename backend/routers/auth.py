@@ -9,6 +9,7 @@ from ..auth import (
     verify_password,
 )
 from ..database import get_cursor
+from ..rate_limit import auth_rate_limit
 from ..schemas import UserLogin, UserRegister
 
 logger = logging.getLogger("creamos.auth")
@@ -26,13 +27,14 @@ def _auth_response(user_id, name, email, role):
     }
 
 
-@router.post("/register", status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/register",
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(auth_rate_limit)],
+)
 def register_user(payload: UserRegister):
     name = payload.name
     email = payload.email.lower()
-
-    if "@" not in email or "." not in email.split("@")[-1]:
-        raise HTTPException(status_code=400, detail="Valid email is required")
 
     with get_cursor() as cursor:
         cursor.execute("SELECT user_id FROM users WHERE email = %s;", (email,))
@@ -56,7 +58,7 @@ def register_user(payload: UserRegister):
     return _auth_response(row["user_id"], name, email, row["role"])
 
 
-@router.post("/login")
+@router.post("/login", dependencies=[Depends(auth_rate_limit)])
 def login_user(payload: UserLogin):
     email = payload.email.lower()
 

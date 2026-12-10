@@ -1,12 +1,13 @@
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Depends, Query
 
+from ..auth import require_owner
 from ..database import get_cursor
 from ..schemas import CustomerCreate
 
 router = APIRouter(tags=["customers"])
 
 
-@router.post("/customers")
+@router.post("/customers", dependencies=[Depends(require_owner)])
 def create_customer(customer: CustomerCreate):
     with get_cursor() as cursor:
         cursor.execute(

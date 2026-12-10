@@ -224,3 +224,45 @@ def test_empty_database_returns_zeros(client):
         "/customers", "/products", "/payments", "/expenses", "/orders",
     ]:
         assert client.get(endpoint).status_code == 200, endpoint
+
+
+# --- Mutations (PATCH / DELETE) ---------------------------------------------
+
+def test_update_order_status_to_rto_adds_return_shipping_loss(seed):
+    order_id = cod_order(seed, order_status="Shipped").json()["order_id"]
+    assert seed.get("/analytics/summary").json()["return_shipping_loss"] == 0
+
+    updated = seed.patch(
+        f"/orders/{order_id}/status", json={"order_status": "rto"}
+    )
+    assert updated.status_code == 200
+    assert updated.json()["order_status"] == "RTO"
+    assert seed.get("/analytics/summary").json()["return_shipping_loss"] == 60.0
+
+
+def test_update_and_delete_product_and_expense(seed):
+    # Create an unreferenced product, update it, then delete it.
+    created = seed.post(
+        "/products",
+        json={"name": "Lip Balm", "selling_price": 299, "cost_price": 90},
+    )
+    product_id = created.json()["product_id"]
+
+    patched = seed.patch(
+        f"/products/{product_id}", json={"selling_price": 349, "cost_price": 100}
+    )
+    assert patched.status_code == 200
+    assert patched.json()["product"]["selling_price"] == 349.0
+
+    assert seed.delete(f"/products/{product_id}").status_code == 200
+
+    # Product 1 referenced by an order cannot be deleted (409 Conflict).
+    paid_order(seed)
+    assert seed.delete("/products/1").status_code == 409
+
+    # Create and delete an expense.
+    exp_id = seed.post(
+        "/expenses", json={"category": "Packaging", "amount": 150}
+    ).json()["expense_id"]
+    assert seed.delete(f"/expenses/{exp_id}").status_code == 200
+    assert seed.get("/analytics/summary").json()["other_expenses"] == 0

@@ -1,6 +1,8 @@
 # CreamOS
 
-CreamOS is an end-to-end **E-commerce Business Intelligence Platform** built for a real-world e-commerce business (CreamXEmirates). It turns raw orders, line items, payments, shipping, advertising and other expenses into real-time profit, channel, product and customer-retention analytics, behind JWT authentication.
+[![CI](https://github.com/yshak369/CreamOS/actions/workflows/ci.yml/badge.svg)](https://github.com/yshak369/CreamOS/actions/workflows/ci.yml)
+
+CreamOS is an end-to-end **E-commerce Business Intelligence & Operations Platform** built for a real-world e-commerce business (CreamXEmirates). It turns raw orders, line items, payments, shipping, advertising, RTO returns, and operating expenses into real-time profit, channel, product, and customer-retention analytics — with full interactive CRUD workflows behind JWT authentication and Role-Based Access Control (RBAC).
 
 Built with **FastAPI**, **PostgreSQL (Neon)**, **React + Recharts**, **Docker**, and deployed live on **Vercel + Render** (with Google Cloud Run scripts included).
 
@@ -13,16 +15,28 @@ Built with **FastAPI**, **PostgreSQL (Neon)**, **React + Recharts**, **Docker**,
 > [!NOTE]
 > The backend runs on Render's free tier, so the very first login after 15 minutes of inactivity may take ~30 seconds while the container wakes up.
 
+## Architecture
+
+```mermaid
+flowchart LR
+    U[Browser / Recruiter] -->|HTTPS| V[React 19 + Recharts\nVercel CDN]
+    V -->|REST + Bearer JWT| R[FastAPI API Container\nRender Docker]
+    R -->|Connection Pool + SQL CTEs| N[(PostgreSQL 16\nNeon Serverless)]
+    GH[GitHub Actions CI] -->|pytest + Postgres + ESLint| R
+```
+
 ## Key Features
 
-- **JWT authentication (`PyJWT` + `bcrypt`):** `/auth/register`, `/auth/login`, `/auth/me`. Every business and analytics endpoint requires a Bearer token. A one-click seeded **Demo Owner** login (`demo@creamos.io` / `Demo@1234`) lets reviewers explore the app.
+- **JWT authentication + RBAC (`PyJWT` + `bcrypt`) + Rate Limiting:** `/auth/register`, `/auth/login`, `/auth/me` with sliding-window rate limiting. All endpoints require a valid Bearer JWT; write/mutation routes enforce `owner` role (`403` for read-only `analyst` accounts). One-click seeded **Demo Owner** login (`demo@creamos.io` / `Demo@1234`).
+- **Interactive Multi-Tab Operations & BI Workspace:**
+  - **Overview:** Date-range filtering (`All time`, `30D`, `90D`, `6M`, custom range), KPI cards, **Monthly Revenue vs. Net Profit** area chart, **Channel Performance** bar chart (with RTO return rates), full P&L waterfall, top product, and retention.
+  - **Orders:** Create orders, record COD payments (`Mark Paid`), and update fulfillment / RTO status inline (`PATCH /orders/{id}/status`).
+  - **Products:** Full SKU catalog with margins, units sold, add product, inline price/COGS editing (`PATCH /products/{id}`), and guarded delete (`409` if referenced).
+  - **Expenses:** Ad spend vs. operating overhead breakdown, log expense, and delete expense.
+  - **Customers:** Customer directory with lifetime revenue, paid order count, AOV, segment badges, and add customer.
 - **SQL profit and analytics engine:** net profit after product cost, shipping, payment fees, ads, other expenses and return (RTO) shipping losses; daily/monthly P&L; channel profitability; product margins; customer value and repeat-purchase rate.
-- **Validated API:** Pydantic models with allowed order/payment statuses, order-total checks, connection pooling and consistent database error handling.
-- **React + Recharts dashboard:** KPI cards, profit breakdown, top product, retention, plus a **Monthly Revenue vs. Net Profit** area chart and a **Channel Performance** bar chart.
-- **Structured logging:** per-request `X-Request-ID`, latency timing, text logs locally and JSON logs on Cloud Run (`LOG_FORMAT=json`).
-- **Docker Compose:** PostgreSQL (auto-seeded), API and frontend with one command.
-- **Cloud Run deploy scripts** and a **Postman collection** that captures the JWT automatically.
-- **Tests:** database-backed API tests plus auth/logging unit tests.
+- **Structured logging:** per-request `X-Request-ID`, latency timing, text logs locally and JSON logs in production (`LOG_FORMAT=json`).
+- **Docker Compose, CI/CD & Tooling:** Multi-container local stack, GitHub Actions CI (running unit + PostgreSQL integration tests + frontend lint/build), Google Cloud Run deploy scripts, and a Postman collection.
 
 ## Technology Stack
 

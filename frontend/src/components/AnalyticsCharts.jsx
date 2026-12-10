@@ -10,13 +10,11 @@ import {
   XAxis,
   YAxis,
 } from 'recharts'
-
-function formatINR(value) {
-  return `₹${Number(value || 0).toLocaleString('en-IN')}`
-}
+import { formatRupees } from '../format'
 
 function ChartTooltip({ active, payload, label }) {
   if (!active || !payload || payload.length === 0) return null
+  const row = payload[0]?.payload
 
   return (
     <div className="chart-tooltip">
@@ -24,9 +22,17 @@ function ChartTooltip({ active, payload, label }) {
       {payload.map((entry) => (
         <div className="chart-tooltip-row" key={entry.dataKey}>
           <span style={{ color: entry.color }}>{entry.name}:</span>
-          <strong>{formatINR(entry.value)}</strong>
+          <strong>{formatRupees(entry.value)}</strong>
         </div>
       ))}
+      {row?.return_rate_percentage !== undefined && (
+        <div className="chart-tooltip-row chart-tooltip-meta">
+          <span>Return rate:</span>
+          <strong>
+            {Number(row.return_rate_percentage).toFixed(1)}% ({row.returned_orders ?? 0} RTO)
+          </strong>
+        </div>
+      )}
     </div>
   )
 }
@@ -42,13 +48,13 @@ export function AnalyticsCharts({ monthlyData, channelData }) {
         <div className="panel-heading">
           <div>
             <h2>Monthly revenue vs. net profit</h2>
-            <p>Revenue compared with net profit after COGS, shipping, ads & fees</p>
+            <p>Revenue compared with net profit after COGS, shipping, ads, fees & RTO</p>
           </div>
           <span className="panel-icon">∿</span>
         </div>
 
         {orderedMonthly.length === 0 ? (
-          <p className="chart-empty">No monthly analytics available yet.</p>
+          <p className="chart-empty">No monthly analytics in this date range.</p>
         ) : (
           <div className="chart-box">
             <ResponsiveContainer width="100%" height={280}>
@@ -101,13 +107,13 @@ export function AnalyticsCharts({ monthlyData, channelData }) {
         <div className="panel-heading">
           <div>
             <h2>Channel performance</h2>
-            <p>Revenue and profit before ads by sales channel</p>
+            <p>Revenue and profit before ads by sales channel (incl. RTO impact)</p>
           </div>
           <span className="panel-icon">▤</span>
         </div>
 
         {!channelData || channelData.length === 0 ? (
-          <p className="chart-empty">No channel metrics available yet.</p>
+          <p className="chart-empty">No channel metrics in this date range.</p>
         ) : (
           <div className="chart-box">
             <ResponsiveContainer width="100%" height={280}>

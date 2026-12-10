@@ -1,9 +1,10 @@
 from decimal import Decimal
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
+from ..auth import require_owner
 from ..database import get_cursor
-from ..schemas import OrderCreate, PaymentStatus
+from ..schemas import OrderCreate, OrderStatus, OrderStatusUpdate, PaymentStatus
 from .payments import insert_payment
 
 router = APIRouter(tags=["orders"])
@@ -11,7 +12,7 @@ router = APIRouter(tags=["orders"])
 CENT = Decimal("0.01")
 
 
-@router.post("/orders")
+@router.post("/orders", dependencies=[Depends(require_owner)])
 def create_order(order: OrderCreate):
     # A paid order must come with its payment record.
     if order.payment is None and order.payment_status == PaymentStatus.PAID:
@@ -148,14 +149,53 @@ def create_order(order: OrderCreate):
     }
 
 
-@router.get("/orders")
-def get_orders(
-    limit: int | None = Query(default=None, ge=1, le=1000),
-    offset: int = Query(default=0, ge=0),
-):
+@router.patch("/orders/{order_id}/status", dependencies=[Depends(require_owner)])
+def update_order_status(order_id: int, payload: OrderStatusUpdate):
     with get_cursor() as cursor:
         cursor.execute(
             """
+            UPDATE orders
+            SET order_status = %s
+            WHERE order_id = %s
+            RETURNING order_id, order_status;
+            """,
+            (payload.order_status.value, order_id),
+        )
+        row = cursor.fetchone()
+        if row is None:
+            raise HTTPException(
+                status_code=404, detail=f"Order {order_id} does not exist."
+            )
+
+    return {
+        "message": "Order status updated successfully",
+        "order_id": row["order_id"],
+        "order_status": row["order_status"],
+    }
+
+
+@router.get("/orders")
+def get_orders(
+    order_status: OrderStatus | None = Query(default=None),
+    source: str | None = Query(default=None),
+    limit: int | None = Query(default=None, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+):
+    filters = []
+    params = []
+    if order_status is not None:
+        filters.append("o.order_status = %s")
+        params.append(order_status.value)
+    if source is not None and source.strip():
+        filters.append("LOWER(o.source) = LOWER(%s)")
+        params.append(source.strip())
+
+    where_clause = f"WHERE {' AND '.join(filters)}" if filters else ""
+    params.extend([limit, offset])
+
+    with get_cursor() as cursor:
+        cursor.execute(
+            f"""
             SELECT
                 o.order_id,
                 o.order_date,
@@ -173,11 +213,12 @@ def get_orders(
             FROM orders o
             JOIN customers c ON c.customer_id = o.customer_id
             LEFT JOIN order_items oi ON oi.order_id = o.order_id
+            {where_clause}
             GROUP BY o.order_id, c.name
             ORDER BY o.order_id DESC
             LIMIT %s OFFSET %s;
             """,
-            (limit, offset),
+            tuple(params),
         )
         rows = cursor.fetchall()
 

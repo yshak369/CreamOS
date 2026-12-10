@@ -13,9 +13,7 @@ services:
       - key: JWT_SECRET_KEY
         generateValue: true
       - key: CORS_ORIGINS
-        value: http://localhost:5173
-      - key: CORS_ORIGIN_REGEX
-        value: https://.*\.vercel\.app
+        value: https://cream-os.vercel.app,http://localhost:5173
       - key: LOG_FORMAT
         value: json
       - key: LOG_LEVEL

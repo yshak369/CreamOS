@@ -86,6 +86,21 @@ def get_current_user(
     return {
         "user_id": int(payload["sub"]),
         "email": payload["email"],
-        "role": payload.get("role", "owner"),
+        "role": payload.get("role", "analyst"),
         "name": payload.get("name", "User"),
     }
+
+
+def require_owner(current_user: dict = Depends(get_current_user)) -> dict:
+    """Restrict write/mutation operations to workspace owners."""
+    if current_user.get("role") != "owner":
+        logger.warning(
+            "Forbidden write attempt by user_id=%s role=%s",
+            current_user.get("user_id"),
+            current_user.get("role"),
+        )
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Owner role required for this action.",
+        )
+    return current_user

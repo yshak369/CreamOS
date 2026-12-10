@@ -1,5 +1,6 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
+from ..auth import require_owner
 from ..database import get_cursor
 from ..schemas import PaymentCreate, PaymentStatus
 
@@ -29,7 +30,7 @@ def insert_payment(cursor, order_id, payment):
     return cursor.fetchone()["payment_id"]
 
 
-@router.post("/payments")
+@router.post("/payments", dependencies=[Depends(require_owner)])
 def create_payment(payment: PaymentCreate):
     with get_cursor() as cursor:
         cursor.execute(
@@ -59,7 +60,10 @@ def create_payment(payment: PaymentCreate):
 
 
 @router.get("/payments")
-def get_payments():
+def get_payments(
+    limit: int | None = Query(default=None, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+):
     with get_cursor() as cursor:
         cursor.execute(
             """
@@ -67,8 +71,10 @@ def get_payments():
                 payment_id, order_id, amount, payment_method,
                 payment_status, gateway, transaction_id, gateway_fee
             FROM payments
-            ORDER BY payment_id;
-            """
+            ORDER BY payment_id
+            LIMIT %s OFFSET %s;
+            """,
+            (limit, offset),
         )
         rows = cursor.fetchall()
 

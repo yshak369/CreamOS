@@ -30,6 +30,9 @@ export function clearAuth() {
 async function parseErrorMessage(response) {
   try {
     const body = await response.json()
+    if (Array.isArray(body.detail)) {
+      return body.detail.map((d) => d.msg).join(', ')
+    }
     return body.detail || `Request failed (${response.status})`
   } catch {
     return `Request failed (${response.status})`
@@ -64,13 +67,37 @@ export async function registerUser(name, email, password) {
   return saveAuth(await response.json())
 }
 
-export async function fetchAnalytics(endpoint) {
-  const auth = getStoredAuth()
-  const headers = auth?.token
-    ? { Authorization: `Bearer ${auth.token}` }
-    : {}
+function buildUrl(endpoint, params) {
+  const url = new URL(`${API_BASE_URL}${endpoint}`)
+  if (params) {
+    Object.entries(params).forEach(([key, value]) => {
+      if (value !== undefined && value !== null && value !== '') {
+        url.searchParams.set(key, String(value))
+      }
+    })
+  }
+  return url.toString()
+}
 
-  const response = await fetch(`${API_BASE_URL}${endpoint}`, { headers })
+export async function apiRequest(
+  endpoint,
+  { method = 'GET', body, params } = {}
+) {
+  const auth = getStoredAuth()
+  const headers = {}
+
+  if (auth?.token) {
+    headers.Authorization = `Bearer ${auth.token}`
+  }
+  if (body !== undefined) {
+    headers['Content-Type'] = 'application/json'
+  }
+
+  const response = await fetch(buildUrl(endpoint, params), {
+    method,
+    headers,
+    body: body !== undefined ? JSON.stringify(body) : undefined,
+  })
 
   if (response.status === 401) {
     clearAuth()
@@ -86,4 +113,8 @@ export async function fetchAnalytics(endpoint) {
   }
 
   return response.json()
+}
+
+export function fetchAnalytics(endpoint, params) {
+  return apiRequest(endpoint, { params })
 }

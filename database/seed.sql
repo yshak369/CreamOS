@@ -43,7 +43,9 @@ BEGIN
             (13, 2, '2026-11-27 20:15:00', 'Shopify',   'UPI',         'Paid',     'Delivered', 60.00),
             (14, 6, '2026-12-01 10:30:00', 'Instagram', 'UPI',         'Paid',     'Shipped',   55.00),
             (15, 1, '2026-12-04 14:55:00', 'Shopify',   'Card',        'Paid',     'Confirmed', 60.00),
-            (16, 4, '2026-12-05 16:40:00', 'Amazon',    'COD',         'Pending',  'Cancelled', 0.00);
+            (16, 4, '2026-12-05 16:40:00', 'Amazon',    'COD',         'Pending',  'Cancelled', 0.00),
+            (17, 5, '2026-11-22 13:20:00', 'Instagram', 'COD',         'Pending',  'RTO',       75.00),
+            (18, 6, '2026-12-06 18:10:00', 'WhatsApp',  'COD',         'Pending',  'Returned',  80.00);
 
         INSERT INTO order_items (order_id, product_id, quantity, unit_price, unit_cost, discount_amount) VALUES
             (1,  1, 2, 1299.00, 460.00, 100.00),
@@ -64,7 +66,9 @@ BEGIN
             (14, 1, 2, 1299.00, 460.00, 100.00),
             (15, 5, 1, 2499.00, 890.00, 0.00),
             (15, 4, 1, 499.00,  165.00, 0.00),
-            (16, 3, 1, 999.00,  380.00, 0.00);
+            (16, 3, 1, 999.00,  380.00, 0.00),
+            (17, 2, 1, 1499.00, 540.00, 0.00),
+            (18, 1, 1, 1299.00, 460.00, 0.00);
 
         INSERT INTO payments (order_id, amount, payment_method, payment_status, gateway, transaction_id, gateway_fee) VALUES
             (1,  2498.00, 'UPI',        'Paid',    'Razorpay', 'rzp_demo_0001', 49.96),
@@ -82,7 +86,9 @@ BEGIN
             (13, 2499.00, 'UPI',        'Paid',    'Razorpay', 'rzp_demo_0013', 49.98),
             (14, 2498.00, 'UPI',        'Paid',    'Razorpay', 'rzp_demo_0014', 49.96),
             (15, 2998.00, 'Card',       'Paid',    'Razorpay', 'rzp_demo_0015', 59.96),
-            (16, 999.00,  'COD',        'Pending', 'AmazonPay','amz_demo_0016', 0.00);
+            (16, 999.00,  'COD',        'Pending', 'AmazonPay','amz_demo_0016', 0.00),
+            (17, 1499.00, 'COD',        'Pending', 'Shiprocket','cod_demo_0017', 0.00),
+            (18, 1299.00, 'COD',        'Pending', 'Shiprocket','cod_demo_0018', 0.00);
 
         INSERT INTO expenses (expense_date, category, amount, description) VALUES
             ('2026-07-15 10:00:00', 'Meta Ads',  950.00,  'July Instagram & FB awareness campaign'),

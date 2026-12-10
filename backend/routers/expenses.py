@@ -1,12 +1,13 @@
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends, HTTPException, Query
 
+from ..auth import require_owner
 from ..database import get_cursor
 from ..schemas import ExpenseCreate
 
 router = APIRouter(tags=["expenses"])
 
 
-@router.post("/expenses")
+@router.post("/expenses", dependencies=[Depends(require_owner)])
 def create_expense(expense: ExpenseCreate):
     with get_cursor() as cursor:
         cursor.execute(
@@ -28,14 +29,19 @@ def create_expense(expense: ExpenseCreate):
 
 
 @router.get("/expenses")
-def get_expenses():
+def get_expenses(
+    limit: int | None = Query(default=None, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+):
     with get_cursor() as cursor:
         cursor.execute(
             """
             SELECT expense_id, expense_date, category, amount, description
             FROM expenses
-            ORDER BY expense_date DESC;
-            """
+            ORDER BY expense_date DESC
+            LIMIT %s OFFSET %s;
+            """,
+            (limit, offset),
         )
         rows = cursor.fetchall()
 
@@ -45,3 +51,18 @@ def get_expenses():
             for row in rows
         ]
     }
+
+
+@router.delete("/expenses/{expense_id}", dependencies=[Depends(require_owner)])
+def delete_expense(expense_id: int):
+    with get_cursor() as cursor:
+        cursor.execute(
+            "DELETE FROM expenses WHERE expense_id = %s RETURNING expense_id;",
+            (expense_id,),
+        )
+        if cursor.fetchone() is None:
+            raise HTTPException(
+                status_code=404, detail=f"Expense {expense_id} does not exist."
+            )
+
+    return {"message": "Expense deleted successfully", "expense_id": expense_id}
