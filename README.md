@@ -2,7 +2,16 @@
 
 CreamOS is an end-to-end **E-commerce Business Intelligence Platform** built for a real-world e-commerce business (CreamXEmirates). It turns raw orders, line items, payments, shipping, advertising and other expenses into real-time profit, channel, product and customer-retention analytics, behind JWT authentication.
 
-Built with **FastAPI**, **PostgreSQL**, **React + Recharts**, **Docker Compose** and deployable to **Google Cloud Run**.
+Built with **FastAPI**, **PostgreSQL (Neon)**, **React + Recharts**, **Docker**, and deployed live on **Vercel + Render** (with Google Cloud Run scripts included).
+
+## Live Demo
+
+- **Dashboard:** https://cream-os.vercel.app/
+- **API Docs (Swagger):** https://creamos-api.onrender.com/docs
+- **Demo Owner Login:** Click **Sign in as Demo Owner** (or use `demo@creamos.io` / `Demo@1234`)
+
+> [!NOTE]
+> The backend runs on Render's free tier, so the very first login after 15 minutes of inactivity may take ~30 seconds while the container wakes up.
 
 ## Key Features
 
@@ -206,10 +215,10 @@ The script prints the live **frontend URL** and **API URL** and sets `CORS_ORIGI
 - [x] Docker Compose and Cloud Run deploy scripts
 - [x] Postman collection
 - [x] Automated tests
+- [x] Live deployment link (Vercel + Render + Neon)
 
 ### Upcoming
 
-- [ ] Live deployment link
 - [ ] Shopify integration
 - [ ] Meta Ads integration
 - [ ] Razorpay integration
