@@ -1,22 +1,31 @@
 from fastapi import APIRouter, Depends, Query
 
-from ..auth import require_owner
+from ..auth import get_current_user, require_owner
 from ..database import get_cursor
 from ..schemas import CustomerCreate
 
 router = APIRouter(tags=["customers"])
 
 
-@router.post("/customers", dependencies=[Depends(require_owner)])
-def create_customer(customer: CustomerCreate):
+@router.post("/customers")
+def create_customer(
+    customer: CustomerCreate,
+    current_user: dict = Depends(require_owner),
+):
     with get_cursor() as cursor:
         cursor.execute(
             """
-            INSERT INTO customers (name, phone, address, pincode)
-            VALUES (%s, %s, %s, %s)
+            INSERT INTO customers (workspace_id, name, phone, address, pincode)
+            VALUES (%s, %s, %s, %s, %s)
             RETURNING customer_id;
             """,
-            (customer.name, customer.phone, customer.address, customer.pincode),
+            (
+                current_user["workspace_id"],
+                customer.name,
+                customer.phone,
+                customer.address,
+                customer.pincode,
+            ),
         )
         customer_id = cursor.fetchone()["customer_id"]
 
@@ -28,18 +37,20 @@ def create_customer(customer: CustomerCreate):
 
 @router.get("/customers")
 def get_customers(
-    limit: int | None = Query(default=None, ge=1, le=1000),
+    limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    current_user: dict = Depends(get_current_user),
 ):
     with get_cursor() as cursor:
         cursor.execute(
             """
             SELECT customer_id, name, phone, address, pincode
             FROM customers
+            WHERE workspace_id = %s
             ORDER BY customer_id DESC
             LIMIT %s OFFSET %s;
             """,
-            (limit, offset),
+            (current_user["workspace_id"], limit, offset),
         )
         customers = cursor.fetchall()
 

@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { loginUser, registerUser } from '../api'
+import { loginUser, registerUser, startDemoSandbox } from '../api'
 
 const DEMO_EMAIL = 'demo@creamos.io'
 const DEMO_PASS = 'Demo@1234'
@@ -30,14 +30,27 @@ export function LoginView({ onAuthSuccess }) {
     }
   }
 
-  async function handleDemoLogin() {
+  async function handleSandboxLaunch() {
+    setError('')
+    setSubmitting(true)
+    try {
+      const auth = await startDemoSandbox()
+      onAuthSuccess(auth)
+    } catch (err) {
+      setError(err.message || 'Could not launch demo sandbox')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  async function handleShowcaseLogin() {
     setError('')
     setSubmitting(true)
     try {
       const auth = await loginUser(DEMO_EMAIL, DEMO_PASS)
       onAuthSuccess(auth)
     } catch (err) {
-      setError(err.message || 'Demo login failed')
+      setError(err.message || 'Showcase login failed')
     } finally {
       setSubmitting(false)
     }
@@ -55,15 +68,17 @@ export function LoginView({ onAuthSuccess }) {
         </div>
 
         <p className="eyebrow">
-          {mode === 'login' ? 'WORKSPACE SIGN IN' : 'CREATE ANALYST ACCOUNT'}
+          {mode === 'login' ? 'WORKSPACE SIGN IN' : 'CREATE ISOLATED WORKSPACE'}
         </p>
         <h1 className="auth-title">
           {mode === 'login'
             ? 'Sign in to your analytics workspace.'
-            : 'Create your CreamOS account.'}
+            : 'Create your CreamOS workspace.'}
         </h1>
         <p className="subtitle">
-          JWT-protected revenue, profit, channel, and retention analytics.
+          {mode === 'login'
+            ? 'Workspace-scoped revenue, profit, channel, and retention analytics.'
+            : 'Registers an owner account in a dedicated, isolated workspace.'}
         </p>
 
         {error && (
@@ -114,33 +129,44 @@ export function LoginView({ onAuthSuccess }) {
               ? 'Signing in (waking free API if idle)...'
               : mode === 'login'
                 ? 'Sign in'
-                : 'Create account'}
+                : 'Create workspace'}
           </button>
         </form>
 
         <div className="auth-divider">
-          <span>OR TRY INSTANTLY</span>
+          <span>EXPLORE INSTANTLY</span>
         </div>
 
-        <button
-          className="btn-demo"
-          type="button"
-          onClick={handleDemoLogin}
-          disabled={submitting}
-        >
-          {submitting
-            ? 'Waking API & signing in...'
-            : `Sign in as Demo Owner (${DEMO_EMAIL})`}
-        </button>
+        <div className="auth-demo-stack">
+          <button
+            className="btn-demo"
+            type="button"
+            onClick={handleSandboxLaunch}
+            disabled={submitting}
+          >
+            {submitting
+              ? 'Preparing isolated sandbox...'
+              : 'Launch Interactive Demo Sandbox (Full Owner CRUD)'}
+          </button>
+
+          <button
+            className="btn-demo btn-demo-secondary"
+            type="button"
+            onClick={handleShowcaseLogin}
+            disabled={submitting}
+          >
+            View Clean Showcase (Read-Only Analyst)
+          </button>
+        </div>
 
         <p className="auth-hint">
-          Demo credentials: <code>{DEMO_EMAIL}</code> / <code>{DEMO_PASS}</code>
+          Sandboxes clone the showcase into an isolated workspace so demo edits never alter interviewer metrics. Read-only login: <code>{DEMO_EMAIL}</code> / <code>{DEMO_PASS}</code>
         </p>
 
         <div className="auth-switch">
           {mode === 'login' ? (
             <>
-              Need an account?{' '}
+              Need your own workspace?{' '}
               <button
                 type="button"
                 className="link-button"

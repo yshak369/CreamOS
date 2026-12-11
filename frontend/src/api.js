@@ -67,6 +67,18 @@ export async function registerUser(name, email, password) {
   return saveAuth(await response.json())
 }
 
+export async function startDemoSandbox() {
+  const response = await fetch(`${API_BASE_URL}/auth/demo-sandbox`, {
+    method: 'POST',
+  })
+
+  if (!response.ok) {
+    throw new Error(await parseErrorMessage(response))
+  }
+
+  return saveAuth(await response.json())
+}
+
 function buildUrl(endpoint, params) {
   const url = new URL(`${API_BASE_URL}${endpoint}`)
   if (params) {

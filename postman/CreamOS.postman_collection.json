@@ -45,7 +45,7 @@
           }
         },
         {
-          "name": "Health Check",
+          "name": "Health Check (Liveness)",
           "request": {
             "auth": { "type": "noauth" },
             "method": "GET",
@@ -54,6 +54,19 @@
               "raw": "{{base_url}}/health",
               "host": ["{{base_url}}"],
               "path": ["health"]
+            }
+          }
+        },
+        {
+          "name": "Readiness Check (Database)",
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/ready",
+              "host": ["{{base_url}}"],
+              "path": ["ready"]
             }
           }
         },
@@ -76,7 +89,38 @@
       "name": "Authentication",
       "item": [
         {
-          "name": "Login (Demo Owner - Auto Saves JWT)",
+          "name": "Launch Isolated Demo Sandbox (Owner - Auto Saves JWT)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test('Sandbox created (201)', function () {",
+                  "    pm.response.to.have.status(201);",
+                  "});",
+                  "const body = pm.response.json();",
+                  "if (body.access_token) {",
+                  "    pm.collectionVariables.set('access_token', body.access_token);",
+                  "    pm.environment.set('access_token', body.access_token);",
+                  "}"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "auth": { "type": "noauth" },
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{base_url}}/auth/demo-sandbox",
+              "host": ["{{base_url}}"],
+              "path": ["auth", "demo-sandbox"]
+            }
+          }
+        },
+        {
+          "name": "Login (Showcase Viewer Read-Only - Auto Saves JWT)",
           "event": [
             {
               "listen": "test",

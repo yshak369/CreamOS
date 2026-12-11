@@ -1,11 +1,18 @@
--- Idempotent seed data for CreamOS (CreamXEmirates sample workspace)
+-- Idempotent seed data for CreamOS (CreamXEmirates canonical showcase workspace)
 
-INSERT INTO users (name, email, password_hash, role)
+INSERT INTO workspaces (workspace_id, name, slug, is_demo_sandbox)
+VALUES (1, 'CreamXEmirates', 'creamxemirates', FALSE)
+ON CONFLICT (slug) DO NOTHING;
+
+-- Public demo viewer is read-only ('analyst') so showcase numbers stay pristine.
+-- Interactive edits run in isolated ephemeral workspaces via POST /auth/demo-sandbox.
+INSERT INTO users (workspace_id, name, email, password_hash, role)
 VALUES (
-    'CreamOS Demo Owner',
+    1,
+    'CreamOS Showcase Viewer',
     'demo@creamos.io',
     '$2b$12$p9HPn/Z0Jv5shltuMSyYhOm7TIRX5FAFnsFE5dU/S2PmfWwk8XAD6',
-    'owner'
+    'analyst'
 )
 ON CONFLICT (email) DO NOTHING;
 

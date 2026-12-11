@@ -159,19 +159,23 @@ export function OrdersView({
     setError('')
     setNotice('')
     setBusyId(order.order_id)
+    const amountDue =
+      order.remaining_balance > 0
+        ? Number(order.remaining_balance)
+        : Number(order.order_total)
     try {
       await apiRequest('/payments', {
         method: 'POST',
         body: {
           order_id: order.order_id,
-          amount: Number(order.order_total),
+          amount: amountDue,
           payment_method: order.payment_method,
           payment_status: 'Paid',
           gateway: order.payment_method === 'COD' ? 'Shiprocket' : 'Razorpay',
           gateway_fee: 0,
         },
       })
-      setNotice(`Recorded payment for Order #${order.order_id}.`)
+      setNotice(`Settled ${formatRupees(amountDue)} for Order #${order.order_id}.`)
       onDataChanged()
     } catch (err) {
       if (err.status === 401) return onUnauthorized()
@@ -464,15 +468,23 @@ export function OrdersView({
                       {isOwner ? (
                         <select
                           className="select-inline"
+                          aria-label={`Order ${order.order_id} status`}
                           value={order.order_status}
-                          disabled={busyId === order.order_id}
+                          disabled={
+                            busyId === order.order_id ||
+                            (order.allowed_next_statuses &&
+                              order.allowed_next_statuses.length === 0)
+                          }
                           onChange={(e) =>
                             handleStatusChange(order.order_id, e.target.value)
                           }
                         >
-                          {ORDER_STATUSES.map((s) => (
+                          <option value={order.order_status}>
+                            {order.order_status}
+                          </option>
+                          {(order.allowed_next_statuses || []).map((s) => (
                             <option key={s} value={s}>
-                              {s}
+                              → {s}
                             </option>
                           ))}
                         </select>

@@ -6,14 +6,20 @@ services:
     dockerContext: .
     plan: free
     region: singapore
-    healthCheckPath: /health
+    healthCheckPath: /ready
     envVars:
+      - key: APP_ENV
+        value: production
       - key: DATABASE_URL
         sync: false
       - key: JWT_SECRET_KEY
         generateValue: true
       - key: CORS_ORIGINS
         value: https://cream-os.vercel.app,http://localhost:5173
+      - key: TRUST_PROXY_HEADERS
+        value: "true"
+      - key: TRUSTED_PROXY_COUNT
+        value: "1"
       - key: LOG_FORMAT
         value: json
       - key: LOG_LEVEL

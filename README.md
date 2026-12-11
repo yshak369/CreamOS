@@ -2,72 +2,75 @@
 
 [![CI](https://github.com/yshak369/CreamOS/actions/workflows/ci.yml/badge.svg)](https://github.com/yshak369/CreamOS/actions/workflows/ci.yml)
 
-CreamOS is an end-to-end **E-commerce Business Intelligence & Operations Platform** built for a real-world e-commerce business (CreamXEmirates). It turns raw orders, line items, payments, shipping, advertising, RTO returns, and operating expenses into real-time profit, channel, product, and customer-retention analytics — with full interactive CRUD workflows behind JWT authentication and Role-Based Access Control (RBAC).
+CreamOS is a full-stack **E-Commerce Business Intelligence & Operations Platform** built with **FastAPI**, **PostgreSQL**, **React 19**, **Recharts**, and **Docker**. It models real e-commerce unit economics — net profit after COGS, shipping, payment gateway fees, ad spend, operational overhead, and COD RTO return losses — behind multi-workspace tenant isolation, JWT authentication, RBAC, and strict payment reconciliation.
 
-Built with **FastAPI**, **PostgreSQL (Neon)**, **React + Recharts**, **Docker**, and deployed live on **Vercel + Render** (with Google Cloud Run scripts included).
+## Live Deployment
 
-## Live Demo
-
-- **Dashboard:** https://cream-os.vercel.app/
-- **API Docs (Swagger):** https://creamos-api.onrender.com/docs
-- **Demo Owner Login:** Click **Sign in as Demo Owner** (or use `demo@creamos.io` / `Demo@1234`)
+- **Live App (Vercel):** https://cream-os.vercel.app/
+- **Live API & Swagger Docs (Render Docker):** https://creamos-api.onrender.com/docs
+- **Database:** Neon Serverless PostgreSQL (`ap-southeast-1`)
+- **Two Safe Demo Modes:**
+  1. **Launch Interactive Demo Sandbox (Full Owner CRUD):** Calls `POST /auth/demo-sandbox` to clone the canonical dataset into a private, isolated 24-hour workspace so you can create orders, settle payments, transition order statuses, and edit expenses without polluting the showcase.
+  2. **View Clean Showcase (Read-Only Analyst):** Uses `demo@creamos.io` / `Demo@1234` (`role=analyst`) to inspect canonical metrics with write endpoints blocked (`403 Forbidden`).
 
 > [!NOTE]
-> The backend runs on Render's free tier, so the very first login after 15 minutes of inactivity may take ~30 seconds while the container wakes up.
+> The API runs on Render's free tier, so the first request after 15 minutes of inactivity may take ~30 seconds while the container wakes up.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-    U[Browser / Recruiter] -->|HTTPS| V[React 19 + Recharts\nVercel CDN]
-    V -->|REST + Bearer JWT| R[FastAPI API Container\nRender Docker]
-    R -->|Connection Pool + SQL CTEs| N[(PostgreSQL 16\nNeon Serverless)]
-    GH[GitHub Actions CI] -->|pytest + Postgres + ESLint| R
+    U[Browser] -->|HTTPS| V[React 19 + Recharts\nVercel CDN]
+    V -->|REST + Bearer JWT| R[FastAPI Container\nRender Docker]
+    R -->|Connection Pool + SQL CTEs\nWorkspace-Scoped| N[(PostgreSQL 16\nNeon Serverless)]
+    GH[GitHub Actions CI] -->|Pytest + Postgres + Vitest + ESLint| R
 ```
 
-## Key Features
+## Implemented Features
 
-- **JWT authentication + RBAC (`PyJWT` + `bcrypt`) + Rate Limiting:** `/auth/register`, `/auth/login`, `/auth/me` with sliding-window rate limiting. All endpoints require a valid Bearer JWT; write/mutation routes enforce `owner` role (`403` for read-only `analyst` accounts). One-click seeded **Demo Owner** login (`demo@creamos.io` / `Demo@1234`).
-- **Interactive Multi-Tab Operations & BI Workspace:**
-  - **Overview:** Date-range filtering (`All time`, `30D`, `90D`, `6M`, custom range), KPI cards, **Monthly Revenue vs. Net Profit** area chart, **Channel Performance** bar chart (with RTO return rates), full P&L waterfall, top product, and retention.
-  - **Orders:** Create orders, record COD payments (`Mark Paid`), and update fulfillment / RTO status inline (`PATCH /orders/{id}/status`).
-  - **Products:** Full SKU catalog with margins, units sold, add product, inline price/COGS editing (`PATCH /products/{id}`), and guarded delete (`409` if referenced).
-  - **Expenses:** Ad spend vs. operating overhead breakdown, log expense, and delete expense.
-  - **Customers:** Customer directory with lifetime revenue, paid order count, AOV, segment badges, and add customer.
-- **SQL profit and analytics engine:** net profit after product cost, shipping, payment fees, ads, other expenses and return (RTO) shipping losses; daily/monthly P&L; channel profitability; product margins; customer value and repeat-purchase rate.
-- **Structured logging:** per-request `X-Request-ID`, latency timing, text logs locally and JSON logs in production (`LOG_FORMAT=json`).
-- **Docker Compose, CI/CD & Tooling:** Multi-container local stack, GitHub Actions CI (running unit + PostgreSQL integration tests + frontend lint/build), Google Cloud Run deploy scripts, and a Postman collection.
+- **Multi-Workspace Isolation & RBAC:** Every business table (`users`, `products`, `customers`, `orders`, `expenses`, `audit_events`) is scoped by `workspace_id`. Registering creates a dedicated workspace (`role=owner`); owners can provision read-only `analyst` members via `POST /auth/users` (`403` on writes).
+- **Fail-Fast Security & Proxy-Safe Rate Limiting:** Centralized `.env` loading (`backend/config.py`) rejects missing, default, or short (<32 char) `JWT_SECRET_KEY` on startup in deployed environments. Sliding-window rate limiting on `/auth/login`, `/auth/register`, and `/auth/demo-sandbox` reads `X-Forwarded-For` from the trusted right-hand proxy hop only when `TRUST_PROXY_HEADERS=true`.
+- **Payment Reconciliation & Order Lifecycle Service (`backend/services/lifecycle.py`):**
+  - Partial payments mark an order `Partially Paid` and are **excluded** from settled sales revenue until `SUM(Paid) - SUM(Refunded) >= order_total`.
+  - Duplicate or overpayments are rejected (`409` / `400`); refunds cannot exceed net settled amounts and automatically reverse revenue recognition.
+  - Order fulfillment transitions follow an explicit state machine (`Placed → Confirmed → Processing → Shipped → Delivered / RTO / Returned → Refunded`) and write immutable rows to `audit_events`.
+- **Interactive Multi-Tab React + Recharts Workspace:** Overview with date-range filters (`All time`, `30D`, `90D`, `6M`, custom) and 2 Recharts charts, plus live **Orders**, **Products**, **Expenses**, and **Customers** views.
+- **Observability & Bounded Queries:** Sanitized `X-Request-ID` propagation across access logs and error responses, `/health` liveness + `/ready` (`503` on DB failure) probes, JSON logging in production (`LOG_FORMAT=json`), and bounded pagination (`default=100, max=500`) across all list endpoints.
+- **Automated Testing & CI:** 17 backend unit tests, 29 PostgreSQL integration tests (guarded against accidental drops on non-test/remote DBs), Vitest + React Testing Library behavioral tests, ESLint, and GitHub Actions CI.
 
-## Technology Stack
+## Deployment & Integration Status
 
-- **Database:** PostgreSQL 16
-- **Backend:** Python 3.11, FastAPI, psycopg2, Pydantic, PyJWT, bcrypt
-- **Frontend:** React 19, Vite, Recharts, Nginx (production container)
-- **DevOps:** Docker, Docker Compose, Google Cloud Run, Cloud Build, Postman
-- **Testing:** pytest
-- **Planned:** Pandas, Scikit-learn, LLMs, RAG, Shopify API, Meta Ads API, Razorpay API
+| Capability | Status | Details |
+| --- | --- | --- |
+| Vercel + Render (Docker) + Neon | **Live & Active** | Production frontend, Dockerized API, and Neon Postgres (`render.yaml`, `frontend/vercel.json`) |
+| Docker Compose local stack | **Implemented** | `docker-compose.yml` with auto-seeded Postgres 16, FastAPI, and Nginx/React |
+| Google Cloud Run scripts | **Scripts Included (Not Active)** | `deploy/cloudrun-deploy.ps1`, `.sh`, and Cloud Build configs ready when GCP billing is active |
+| Shopify / Meta Ads / Razorpay sync | **Planned (Not Implemented)** | Manual entry & REST API ingestion currently supported |
+| ML predictions / RAG / AI Analyst | **Planned (Not Implemented)** | Out of scope until core financial and security foundation is complete |
 
 ## Project Structure
 
-```
+```text
 backend/
-  main.py           App setup, CORS, logging middleware, error handling, router wiring
-  auth.py           Password hashing and JWT helpers, get_current_user dependency
-  database.py       Connection pool, transaction helper, auth schema bootstrap
-  logging_config.py Text/JSON logging with request ids
-  schemas.py        Request models and allowed status values
-  queries.py        Shared analytics SQL ("valid orders", profit and loss)
-  routers/          auth, customers, products, orders, payments, expenses, analytics
-  tests/            Auth and logging unit tests (no database needed)
+  config.py             Central dotenv loader and fail-fast production secret validation
+  auth.py               bcrypt hashing, workspace-scoped JWT helpers, RBAC dependencies
+  database.py           Threaded connection pool, Neon idle-socket recovery, bootstrap
+  rate_limit.py         Proxy-aware sliding-window rate limiter
+  logging_config.py     Text/JSON logging with request_id context filter
+  schemas.py            Pydantic models and canonical order/payment enums
+  queries.py            Workspace-scoped SQL CTEs with settled-payment revenue recognition
+  services/lifecycle.py Order state machine, payment reconciliation, audit trail, demo sandbox cloner
+  routers/              auth, customers, products, orders, payments, expenses, analytics
+  tests/                Unit tests (no database required)
 database/
-  schema.sql        Full schema for a new database
-  seed.sql          Sample e-commerce data and demo user
-  migrations/       Upgrades for an existing database
-frontend/           React dashboard (login, KPIs, Recharts)
-tests/              API tests (run against a throwaway database)
-deploy/             Cloud Build configs and Cloud Run deploy scripts
-postman/            Postman collection and environment
-docker-compose.yml  Local full-stack environment
+  schema.sql            Full schema (workspaces, users, core tables, audit_events)
+  seed.sql              Canonical CreamXEmirates dataset + read-only showcase viewer
+  migrations/           Idempotent SQL migrations (001, 002)
+frontend/               React 19 + Vite + Recharts workspace + Vitest tests
+tests/                  PostgreSQL integration tests (strictly guarded throwaway *_test DB)
+deploy/                 Cloud Build & Google Cloud Run deployment scripts
+postman/                Postman v2.1 collection & local environment
+.github/workflows/      GitHub Actions CI (Postgres + pytest + Vitest + ESLint + Vite build)
 ```
 
 ## Quick Start with Docker Compose
@@ -76,171 +79,66 @@ docker-compose.yml  Local full-stack environment
 docker compose up --build
 ```
 
-This starts PostgreSQL (initialised with `schema.sql` and `seed.sql`), the API and the frontend.
-
 - **Dashboard:** http://localhost:5173
 - **API docs (Swagger):** http://127.0.0.1:8000/docs
-- **Demo login:** `demo@creamos.io` / `Demo@1234`
+- **Readiness probe:** http://127.0.0.1:8000/ready
 
-Copying `.env.example` to `.env` is optional; the defaults work for local Docker. Useful commands: `docker compose up -d`, `docker compose logs -f backend`, `docker compose down` (add `-v` to wipe the database).
+## Local Development & Running Tests
 
-## Local Development (Without Docker)
-
-### 1. Database
-
-New database:
-
-```bash
-createdb creamos
-psql -d creamos -f database/schema.sql
-psql -d creamos -f database/seed.sql      # optional sample data and demo user
-```
-
-Existing database created from an older `schema.sql`: run the migrations instead (safe to run more than once):
-
-```bash
-psql -d creamos -f database/migrations/001_sync_schema_with_backend.sql
-```
-
-The API creates the `users` table and the demo owner automatically on startup if they are missing.
-
-### 2. Backend
-
+### Backend
 ```bash
 python -m venv .venv
-.venv\Scripts\activate          # Windows  (macOS/Linux: source .venv/bin/activate)
-pip install -r requirements.txt
-copy .env.example .env          # macOS/Linux: cp .env.example .env, then edit it
+.venv\Scripts\activate          # macOS/Linux: source .venv/bin/activate
+pip install -r requirements-dev.txt
+copy .env.example .env          # macOS/Linux: cp .env.example .env
 uvicorn backend.main:app --reload
 ```
 
-Run `uvicorn` from the project root (not from inside `backend/`). The API runs at http://127.0.0.1:8000 and interactive docs are at http://127.0.0.1:8000/docs.
-
-### 3. Frontend
-
+Run tests:
 ```bash
-cd frontend
-npm install
-npm run dev
+pytest backend/tests -v         # Unit tests (auth, RBAC, rate limit, state machine, DB guard)
 ```
 
-The dashboard runs at http://localhost:5173. Set `VITE_API_BASE_URL` if the API is not on `http://127.0.0.1:8000`.
-
-### 4. Tests
-
-```bash
-pip install -r requirements-dev.txt
-pytest backend/tests                      # auth and logging unit tests, no database needed
-```
-
-The API tests in `tests/` wipe their database, so they only run against the one named in `TEST_DB_NAME`:
-
+Integration tests require a dedicated local `*_test` database (the guard refuses `creamos`, `neondb`, `postgres`, or remote hosts):
 ```bash
 createdb creamos_test
 set TEST_DB_NAME=creamos_test   # macOS/Linux: export TEST_DB_NAME=creamos_test
-pytest tests
+pytest tests -v
 ```
 
-## How the numbers are calculated
+### Frontend
+```bash
+cd frontend
+npm install
+npm test                        # Vitest + React Testing Library behavioral tests
+npm run lint
+npm run dev
+```
 
-- **Valid (sales) order:** has a payment with status `Paid` and an order status other than `Cancelled`, `Refunded`, `Returned` or `RTO`.
-- **Revenue:** quantity × unit price − discount, over valid orders. Shipping is treated as the seller's cost, not charged to the customer.
-- **Net profit:** revenue − product cost − shipping − payment gateway fees − ads − other expenses − return shipping loss.
-- **Ads:** expenses in the categories `Meta Ads`, `Google Ads` or `Advertising` (any capitalisation). Every other category counts as **other expenses**.
-- **Return shipping loss:** the shipping cost of orders marked `Returned` or `RTO`. Record any extra return courier charges as an expense.
+## How Profit & Settlement Are Calculated
 
-Status values are matched case-insensitively and stored in a standard spelling:
-
-- **Order status:** Placed, Confirmed, Processing, Shipped, Delivered, Cancelled, Returned, RTO, Refunded
-- **Payment status:** Paid, Pending, Failed, Refunded
-
-When a `Paid` payment is recorded for an order (for example cash collected on a COD order), the order's payment status is updated to `Paid`.
+- **Valid sales order:** belongs to the user's `workspace_id`, has `order_status` outside `Cancelled`/`Refunded`/`Returned`/`RTO`, and has **net settled payments** (`SUM(Paid) - SUM(Refunded)`) `>= order_total`.
+- **Net profit:** `revenue − product_cost − shipping − payment_fees − ads − other_expenses − return_shipping_loss`.
+- **Order status transitions:** `Placed → Confirmed/Processing/Cancelled`, `Confirmed → Processing/Shipped/Cancelled`, `Processing → Shipped/Cancelled`, `Shipped → Delivered/RTO/Returned`, `Delivered → Returned/Refunded`, `Returned/RTO/Cancelled → Refunded`.
 
 ## API Overview
 
-`/`, `/health`, `/test-db` and `/auth/*` are public. Everything else needs an `Authorization: Bearer <token>` header (get one from `POST /auth/login`).
+`/`, `/health`, `/ready`, `/test-db`, `/auth/register`, `/auth/login`, and `/auth/demo-sandbox` are public. All other endpoints require `Authorization: Bearer <token>`; write routes require `role=owner`.
 
-| Method | Endpoint | Purpose |
-| --- | --- | --- |
-| POST | `/auth/register`, `/auth/login` | Create an account / sign in and receive a JWT |
-| GET | `/auth/me` | Current user from the token |
-| POST / GET | `/customers` | Add / list customers |
-| POST / GET | `/products` | Add / list products |
-| POST / GET | `/orders` | Create an order (items + optional payment) / list orders |
-| POST / GET | `/payments` | Record / list payments |
-| POST / GET | `/expenses` | Record / list expenses |
-| GET | `/analytics/summary` | Profit and loss for a period |
-| GET | `/analytics/monthly`, `/analytics/daily` | Profit and loss by month / day |
-| GET | `/analytics/channels`, `/analytics/channel-profit` | Sales and profit by channel, incl. return rate |
-| GET | `/analytics/products` | Product revenue and margin |
-| GET | `/analytics/customers`, `/analytics/customer-retention` | Customer value and repeat rate |
-
-Analytics endpoints accept optional `start_date` and `end_date` (YYYY-MM-DD, inclusive). When creating an order, `unit_price` and `unit_cost` may be left out to use the product's current prices.
-
-## Deploying for Free (Render + Vercel + Neon — No Credit Card)
-
-1. **Database (Neon):** Create a free project on [Neon](https://neon.tech) and run `database/schema.sql` and `database/seed.sql`.
-2. **Backend API (Render):**
-   - On [Render](https://dashboard.render.com), click **New -> Blueprint** and connect your GitHub repo (`render.yaml` configures the Docker service in Singapore automatically).
-   - Paste your Neon `DATABASE_URL` when prompted and deploy. Copy the live Render URL (e.g. `https://creamos-api.onrender.com`).
-3. **Frontend (Vercel):**
-   - On [Vercel](https://vercel.com/new), import the same GitHub repo and set **Root Directory** to `frontend`.
-   - Add Environment Variable `VITE_API_BASE_URL` = your Render API URL, and click **Deploy**.
-
-## Deploying to Google Cloud Run
-
-Prerequisites: the [Google Cloud CLI (`gcloud`)](https://cloud.google.com/sdk/docs/install), authenticated, and a hosted PostgreSQL database (Neon, Supabase or Cloud SQL).
-
-1. Run `database/schema.sql` and `database/seed.sql` against the hosted database.
-2. Deploy the API and the frontend:
-
-**PowerShell (Windows):**
-```powershell
-.\deploy\cloudrun-deploy.ps1 `
-  -ProjectId "YOUR_GCP_PROJECT_ID" `
-  -DatabaseUrl "postgresql://USER:PASSWORD@HOST:5432/DB_NAME?sslmode=require" `
-  -JwtSecretKey "YOUR_LONG_RANDOM_SECRET"
-```
-
-**Bash (macOS / Linux):**
-```bash
-PROJECT_ID="YOUR_GCP_PROJECT_ID" \
-DATABASE_URL="postgresql://USER:PASSWORD@HOST:5432/DB_NAME?sslmode=require" \
-JWT_SECRET_KEY="YOUR_LONG_RANDOM_SECRET" \
-./deploy/cloudrun-deploy.sh
-```
-
-The script prints the live **frontend URL** and **API URL** and sets `CORS_ORIGINS` on the API service.
+| Method | Endpoint | Access | Purpose |
+| --- | --- | --- | --- |
+| GET | `/health`, `/ready` | Public | Liveness and PostgreSQL readiness (`503` if DB down) |
+| POST | `/auth/register`, `/auth/login` | Public (rate-limited) | Create isolated workspace / sign in |
+| POST | `/auth/demo-sandbox` | Public (rate-limited) | Clone canonical showcase into isolated 24h owner sandbox |
+| POST | `/auth/users` | Owner | Provision an `analyst` or `owner` inside your workspace |
+| GET | `/auth/me` | Authenticated | Current user, role, and workspace metadata |
+| GET / POST | `/customers` | Auth / Owner | List (paginated) / add workspace customers |
+| GET / POST / PATCH / DELETE | `/products`, `/products/{id}` | Auth / Owner | Manage catalog & prices (`409` delete guard) |
+| GET / POST / PATCH | `/orders`, `/orders/{id}/status` | Auth / Owner | List, create orders, and enforce state transitions |
+| GET / POST | `/payments` | Auth / Owner | List / reconcile payments & refunds |
+| GET / POST / DELETE | `/expenses`, `/expenses/{id}` | Auth / Owner | Track ad spend & operating overheads |
+| GET | `/analytics/*` | Authenticated | Summary, monthly, daily, channels, channel-profit, orders, products, customers, retention |
 
 ## Postman Collection
 
-1. Import [CreamOS.postman_collection.json](postman/CreamOS.postman_collection.json) and [CreamOS.postman_environment.json](postman/CreamOS.postman_environment.json).
-2. Run **Authentication -> Login (Demo Owner - Auto Saves JWT)**; its test script stores `access_token` for all protected endpoints.
-
-## Current Progress
-
-- [x] PostgreSQL database and schema
-- [x] Revenue, cost, shipping, fee and full profit calculation
-- [x] FastAPI backend and REST APIs
-- [x] Analytics layer (summary, daily, monthly, channels, products, customers, retention)
-- [x] Business dashboard (React) with Recharts trend and channel charts
-- [x] JWT authentication and seeded demo account
-- [x] Request logging
-- [x] Docker Compose and Cloud Run deploy scripts
-- [x] Postman collection
-- [x] Automated tests
-- [x] Live deployment link (Vercel + Render + Neon)
-
-### Upcoming
-
-- [ ] Shopify integration
-- [ ] Meta Ads integration
-- [ ] Razorpay integration
-- [ ] Customer segmentation
-- [ ] Machine learning
-- [ ] RAG system
-- [ ] AI Business Analyst
-
-## Vision
-
-CreamOS is being developed as a production-oriented portfolio project using real business requirements and real-world e-commerce data structures. The long-term goal is an intelligent system that can understand the business, analyze its performance, identify problems, and recommend actions.
+Import [CreamOS.postman_collection.json](postman/CreamOS.postman_collection.json) and [CreamOS.postman_environment.json](postman/CreamOS.postman_environment.json), then run **Launch Isolated Demo Sandbox** (or **Login**) to auto-save `access_token`.

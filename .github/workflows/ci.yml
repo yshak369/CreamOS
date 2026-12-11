@@ -74,5 +74,8 @@ jobs:
       - name: Lint
         run: npm run lint
 
+      - name: Behavioral tests (Vitest)
+        run: npm test
+
       - name: Production build
         run: npm run build

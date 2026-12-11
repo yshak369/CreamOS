@@ -266,3 +266,139 @@ def test_update_and_delete_product_and_expense(seed):
     ).json()["expense_id"]
     assert seed.delete(f"/expenses/{exp_id}").status_code == 200
     assert seed.get("/analytics/summary").json()["other_expenses"] == 0
+
+
+# --- Payment reconciliation & order state machine ---------------------------
+
+def test_partial_and_duplicate_payments_reconcile_accurately(seed):
+    order_id = cod_order(seed, order_status="Confirmed").json()["order_id"]
+
+    # Partial payment (₹200 of ₹499) must NOT count full ₹499 revenue.
+    partial = seed.post(
+        "/payments",
+        json={
+            "order_id": order_id,
+            "amount": 200,
+            "payment_method": "UPI",
+            "payment_status": "Paid",
+        },
+    )
+    assert partial.status_code == 200
+    assert partial.json()["order_payment_status"] == "Partially Paid"
+    assert partial.json()["remaining_balance"] == 299.0
+    assert seed.get("/analytics/summary").json()["revenue"] == 0.0
+
+    # Overpaying remaining balance (₹350 > ₹299) is rejected.
+    overpay = seed.post(
+        "/payments",
+        json={
+            "order_id": order_id,
+            "amount": 350,
+            "payment_method": "UPI",
+            "payment_status": "Paid",
+        },
+    )
+    assert overpay.status_code == 400
+
+    # Paying exact remaining ₹299 settles the order and counts ₹499 revenue.
+    final = seed.post(
+        "/payments",
+        json={
+            "order_id": order_id,
+            "amount": 299,
+            "payment_method": "COD",
+            "payment_status": "Paid",
+        },
+    )
+    assert final.status_code == 200
+    assert final.json()["order_payment_status"] == "Paid"
+    assert final.json()["remaining_balance"] == 0.0
+    assert seed.get("/analytics/summary").json()["revenue"] == 499.0
+
+    # Duplicate payment on an already-settled order returns 409 Conflict.
+    dup = seed.post(
+        "/payments",
+        json={
+            "order_id": order_id,
+            "amount": 100,
+            "payment_method": "UPI",
+            "payment_status": "Paid",
+        },
+    )
+    assert dup.status_code == 409
+
+
+def test_refund_reverses_settled_revenue_and_rejects_excess_refund(seed):
+    order_id = paid_order(seed).json()["order_id"]
+    assert seed.get("/analytics/summary").json()["revenue"] == 499.0
+
+    # Excess refund (> ₹499 settled) is rejected.
+    excess = seed.post(
+        "/payments",
+        json={
+            "order_id": order_id,
+            "amount": 600,
+            "payment_method": "UPI",
+            "payment_status": "Refunded",
+        },
+    )
+    assert excess.status_code == 400
+
+    # Full refund settles net_paid to 0 and removes order from revenue.
+    refund = seed.post(
+        "/payments",
+        json={
+            "order_id": order_id,
+            "amount": 499,
+            "payment_method": "UPI",
+            "payment_status": "Refunded",
+        },
+    )
+    assert refund.status_code == 200
+    assert refund.json()["order_payment_status"] == "Refunded"
+    assert seed.get("/analytics/summary").json()["revenue"] == 0.0
+
+
+def test_invalid_order_state_transitions_are_rejected_and_audited(seed):
+    order_id = cod_order(seed, order_status="Placed").json()["order_id"]
+
+    # Placed -> Delivered directly is invalid (must confirm/ship first).
+    bad = seed.patch(
+        f"/orders/{order_id}/status", json={"order_status": "Delivered"}
+    )
+    assert bad.status_code == 400
+
+    # Valid sequence: Placed -> Confirmed -> Shipped -> Delivered.
+    assert seed.patch(f"/orders/{order_id}/status", json={"order_status": "Confirmed"}).status_code == 200
+    assert seed.patch(f"/orders/{order_id}/status", json={"order_status": "Shipped"}).status_code == 200
+    assert seed.patch(f"/orders/{order_id}/status", json={"order_status": "Delivered"}).status_code == 200
+
+    # Delivered -> Placed is invalid.
+    assert seed.patch(f"/orders/{order_id}/status", json={"order_status": "Placed"}).status_code == 400
+
+    # Verify audit_events captured creation and transitions.
+    from backend.database import get_connection
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT action FROM audit_events WHERE entity_type = 'order' AND entity_id = %s ORDER BY event_id;",
+                (order_id,),
+            )
+            actions = [r[0] for r in cur.fetchall()]
+            assert actions == [
+                "order_created",
+                "order_status_changed",
+                "order_status_changed",
+                "order_status_changed",
+            ]
+    finally:
+        conn.close()
+
+
+def test_pagination_limit_is_bounded(seed):
+    assert seed.get("/orders", params={"limit": 501}).status_code == 422
+    assert seed.get("/products", params={"limit": 501}).status_code == 422
+    assert seed.get("/expenses", params={"limit": 501}).status_code == 422
+    assert seed.get("/customers", params={"limit": 501}).status_code == 422
+    assert seed.get("/payments", params={"limit": 501}).status_code == 422

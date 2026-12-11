@@ -1,13 +1,11 @@
-"""Test setup.
+"""Test setup with strict guards preventing accidental schema drops on non-test DBs.
 
-The tests wipe and rebuild their database, so they only run against a
-database named in TEST_DB_NAME (never DB_NAME):
+The integration tests wipe and rebuild their database, so they only run when
+TEST_DB_NAME is set to a throwaway local test database (name must start with
+'test_' or end with '_test'):
 
     createdb creamos_test
     TEST_DB_NAME=creamos_test pytest tests
-
-Connection details (host, port, user, password) come from the usual DB_*
-variables / .env file.
 """
 
 import os
@@ -15,11 +13,66 @@ from pathlib import Path
 
 import pytest
 
-TEST_DB_NAME = os.getenv("TEST_DB_NAME")
+FORBIDDEN_DB_NAMES = {"postgres", "neondb", "creamos", "prod", "production", "main"}
+LOCAL_HOSTS = {"", "localhost", "127.0.0.1", "::1", "db", "postgres"}
+
+ORIGINAL_DB_NAME = os.getenv("DB_NAME", "").strip()
+TEST_DB_NAME = os.getenv("TEST_DB_NAME", "").strip()
+
+
+def validate_test_database_target(
+    test_db_name: str,
+    *,
+    original_db_name: str = "",
+    db_host: str = "localhost",
+    allow_remote: bool = False,
+) -> None:
+    """Refuse to drop schemas unless the target passes strict test-only checks."""
+    lower = test_db_name.strip().lower()
+    if not lower:
+        raise RuntimeError("TEST_DB_NAME is empty.")
+    if lower in FORBIDDEN_DB_NAMES:
+        raise RuntimeError(
+            f"Refusing to wipe protected database name '{test_db_name}'."
+        )
+    if not (lower.endswith("_test") or lower.startswith("test_")):
+        raise RuntimeError(
+            f"TEST_DB_NAME '{test_db_name}' must start with 'test_' or end with '_test'."
+        )
+    if (
+        original_db_name
+        and lower == original_db_name.strip().lower()
+        and not (
+            original_db_name.lower().endswith("_test")
+            or original_db_name.lower().startswith("test_")
+        )
+    ):
+        raise RuntimeError(
+            f"TEST_DB_NAME '{test_db_name}' must not match non-test DB_NAME."
+        )
+
+    host = (db_host or "").strip().lower()
+    if "neon.tech" in host:
+        raise RuntimeError(
+            f"Refusing to run destructive test schema reset against Neon host '{host}'."
+        )
+    if not allow_remote and host not in LOCAL_HOSTS:
+        raise RuntimeError(
+            f"Refusing to run destructive test schema reset against non-local host '{host}'. "
+            "Set ALLOW_REMOTE_TEST_DB=true only for dedicated throwaway CI hosts."
+        )
+
 
 if TEST_DB_NAME:
+    validate_test_database_target(
+        TEST_DB_NAME,
+        original_db_name=ORIGINAL_DB_NAME,
+        db_host=os.getenv("DB_HOST", "localhost"),
+        allow_remote=os.getenv("ALLOW_REMOTE_TEST_DB", "false").lower() == "true",
+    )
     os.environ["DB_NAME"] = TEST_DB_NAME
     os.environ.pop("DATABASE_URL", None)
+    os.environ.pop("DATABASE_URL_UNPOOLED", None)
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -33,13 +86,16 @@ SCHEMA = (ROOT / "database" / "schema.sql").read_text(encoding="utf-8")
 MIGRATION = (
     ROOT / "database" / "migrations" / "001_sync_schema_with_backend.sql"
 ).read_text(encoding="utf-8")
+MIGRATION_002 = (
+    ROOT / "database" / "migrations" / "002_workspaces_and_audit.sql"
+).read_text(encoding="utf-8")
 
 
 def pytest_collection_modifyitems(items):
     if TEST_DB_NAME:
         return
     skip_marker = pytest.mark.skip(
-        reason="Set TEST_DB_NAME to a throwaway database to run DB integration tests."
+        reason="Set TEST_DB_NAME to a throwaway *_test database to run DB integration tests."
     )
     for item in items:
         if Path(str(item.fspath)).resolve().is_relative_to(ROOT / "tests"):
@@ -51,6 +107,12 @@ def run_sql(sql):
     try:
         connection.autocommit = True
         with connection.cursor() as cursor:
+            cursor.execute("SELECT current_database();")
+            actual_db = cursor.fetchone()[0]
+            if actual_db != TEST_DB_NAME:
+                raise RuntimeError(
+                    f"Connected to '{actual_db}', expected test database '{TEST_DB_NAME}'."
+                )
             cursor.execute(sql)
     finally:
         connection.close()
@@ -58,9 +120,15 @@ def run_sql(sql):
 
 @pytest.fixture
 def db():
-    """A freshly created database for each test."""
+    """A freshly created throwaway test database for each test."""
     if not TEST_DB_NAME:
-        pytest.skip("Set TEST_DB_NAME to a throwaway database to run DB tests.")
+        pytest.skip("Set TEST_DB_NAME to a throwaway *_test database to run DB tests.")
+    validate_test_database_target(
+        TEST_DB_NAME,
+        original_db_name=ORIGINAL_DB_NAME,
+        db_host=os.getenv("DB_HOST", "localhost"),
+        allow_remote=os.getenv("ALLOW_REMOTE_TEST_DB", "false").lower() == "true",
+    )
     reset_rate_limits()
     close_pool()
     run_sql("DROP SCHEMA public CASCADE; CREATE SCHEMA public;")
@@ -70,16 +138,19 @@ def db():
 
 @pytest.fixture
 def raw_client(db):
-    """A client with real authentication (no overrides), for auth tests."""
+    """A client with real authentication (no overrides), for auth & tenant tests."""
     with TestClient(app) as test_client:
         yield test_client
 
 
 @pytest.fixture
 def client(db):
-    """A client that is already signed in as owner, so API tests focus on data."""
+    """A client signed in as owner of workspace 1, so API tests can focus on data."""
     app.dependency_overrides[get_current_user] = lambda: {
         "user_id": 1,
+        "workspace_id": 1,
+        "workspace_name": "CreamXEmirates",
+        "is_demo_sandbox": False,
         "email": "tests@creamos.io",
         "role": "owner",
         "name": "Test User",
@@ -93,7 +164,7 @@ def client(db):
 
 @pytest.fixture
 def seed(client):
-    """One customer and one product (sells at 499, costs 120)."""
+    """One customer and one product (sells at 499, costs 120) in workspace 1."""
     client.post("/customers", json={
         "name": "Asha", "phone": "9000000001",
         "address": "Kochi", "pincode": "682001",

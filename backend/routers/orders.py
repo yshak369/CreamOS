@@ -2,18 +2,28 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from ..auth import require_owner
+from ..auth import get_current_user, require_owner
 from ..database import get_cursor
 from ..schemas import OrderCreate, OrderStatus, OrderStatusUpdate, PaymentStatus
-from .payments import insert_payment
+from ..services.lifecycle import (
+    allowed_next_statuses,
+    insert_payment_row,
+    record_audit_event,
+    validate_order_transition,
+)
 
 router = APIRouter(tags=["orders"])
 
 CENT = Decimal("0.01")
 
 
-@router.post("/orders", dependencies=[Depends(require_owner)])
-def create_order(order: OrderCreate):
+@router.post("/orders")
+def create_order(
+    order: OrderCreate,
+    current_user: dict = Depends(require_owner),
+):
+    workspace_id = current_user["workspace_id"]
+
     # A paid order must come with its payment record.
     if order.payment is None and order.payment_status == PaymentStatus.PAID:
         raise HTTPException(
@@ -23,8 +33,8 @@ def create_order(order: OrderCreate):
 
     with get_cursor() as cursor:
         cursor.execute(
-            "SELECT 1 FROM customers WHERE customer_id = %s;",
-            (order.customer_id,),
+            "SELECT 1 FROM customers WHERE customer_id = %s AND workspace_id = %s;",
+            (order.customer_id, workspace_id),
         )
         if cursor.fetchone() is None:
             raise HTTPException(
@@ -32,15 +42,15 @@ def create_order(order: OrderCreate):
                 detail=f"Customer {order.customer_id} does not exist.",
             )
 
-        # Look up products so missing prices can default to the catalogue.
+        # Look up workspace products so missing prices can default to the catalogue.
         product_ids = sorted({item.product_id for item in order.items})
         cursor.execute(
             """
             SELECT product_id, selling_price, cost_price
             FROM products
-            WHERE product_id = ANY(%s);
+            WHERE workspace_id = %s AND product_id = ANY(%s);
             """,
-            (product_ids,),
+            (workspace_id, product_ids),
         )
         catalogue = {row["product_id"]: row for row in cursor.fetchall()}
 
@@ -100,13 +110,14 @@ def create_order(order: OrderCreate):
         cursor.execute(
             """
             INSERT INTO orders (
-                customer_id, source, payment_method,
+                workspace_id, customer_id, source, payment_method,
                 payment_status, order_status, shipping_cost
             )
-            VALUES (%s, %s, %s, %s, %s, %s)
+            VALUES (%s, %s, %s, %s, %s, %s, %s)
             RETURNING order_id;
             """,
             (
+                workspace_id,
                 order.customer_id,
                 order.source,
                 order.payment_method,
@@ -138,7 +149,22 @@ def create_order(order: OrderCreate):
 
         payment_id = None
         if order.payment is not None:
-            payment_id = insert_payment(cursor, order_id, order.payment)
+            payment_id = insert_payment_row(cursor, order_id, order.payment)
+
+        record_audit_event(
+            cursor,
+            workspace_id=workspace_id,
+            actor_user_id=current_user.get("user_id"),
+            entity_type="order",
+            entity_id=order_id,
+            action="order_created",
+            details={
+                "source": order.source,
+                "order_status": order.order_status.value,
+                "payment_status": order_payment_status.value,
+                "order_total": float(expected_amount),
+            },
+        )
 
     return {
         "message": "Order created successfully",
@@ -149,28 +175,63 @@ def create_order(order: OrderCreate):
     }
 
 
-@router.patch("/orders/{order_id}/status", dependencies=[Depends(require_owner)])
-def update_order_status(order_id: int, payload: OrderStatusUpdate):
+@router.patch("/orders/{order_id}/status")
+def update_order_status(
+    order_id: int,
+    payload: OrderStatusUpdate,
+    current_user: dict = Depends(require_owner),
+):
+    workspace_id = current_user["workspace_id"]
     with get_cursor() as cursor:
+        cursor.execute(
+            """
+            SELECT order_id, order_status
+            FROM orders
+            WHERE order_id = %s AND workspace_id = %s
+            FOR UPDATE;
+            """,
+            (order_id, workspace_id),
+        )
+        existing = cursor.fetchone()
+        if existing is None:
+            raise HTTPException(
+                status_code=404, detail=f"Order {order_id} does not exist."
+            )
+
+        previous_status = existing["order_status"]
+        validate_order_transition(previous_status, payload.order_status)
+
         cursor.execute(
             """
             UPDATE orders
             SET order_status = %s
-            WHERE order_id = %s
+            WHERE order_id = %s AND workspace_id = %s
             RETURNING order_id, order_status;
             """,
-            (payload.order_status.value, order_id),
+            (payload.order_status.value, order_id, workspace_id),
         )
         row = cursor.fetchone()
-        if row is None:
-            raise HTTPException(
-                status_code=404, detail=f"Order {order_id} does not exist."
+
+        if previous_status != row["order_status"]:
+            record_audit_event(
+                cursor,
+                workspace_id=workspace_id,
+                actor_user_id=current_user.get("user_id"),
+                entity_type="order",
+                entity_id=order_id,
+                action="order_status_changed",
+                details={
+                    "from": previous_status,
+                    "to": row["order_status"],
+                },
             )
 
     return {
         "message": "Order status updated successfully",
         "order_id": row["order_id"],
+        "previous_status": previous_status,
         "order_status": row["order_status"],
+        "allowed_next_statuses": allowed_next_statuses(row["order_status"]),
     }
 
 
@@ -178,11 +239,13 @@ def update_order_status(order_id: int, payload: OrderStatusUpdate):
 def get_orders(
     order_status: OrderStatus | None = Query(default=None),
     source: str | None = Query(default=None),
-    limit: int | None = Query(default=None, ge=1, le=1000),
+    limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
+    current_user: dict = Depends(get_current_user),
 ):
-    filters = []
-    params = []
+    filters = ["o.workspace_id = %s"]
+    params: list = [current_user["workspace_id"]]
+
     if order_status is not None:
         filters.append("o.order_status = %s")
         params.append(order_status.value)
@@ -190,12 +253,20 @@ def get_orders(
         filters.append("LOWER(o.source) = LOWER(%s)")
         params.append(source.strip())
 
-    where_clause = f"WHERE {' AND '.join(filters)}" if filters else ""
+    where_clause = f"WHERE {' AND '.join(filters)}"
     params.extend([limit, offset])
 
     with get_cursor() as cursor:
         cursor.execute(
             f"""
+            WITH payment_totals AS (
+                SELECT
+                    p.order_id,
+                    COALESCE(SUM(p.amount) FILTER (WHERE p.payment_status = 'Paid'), 0)
+                    - COALESCE(SUM(p.amount) FILTER (WHERE p.payment_status = 'Refunded'), 0) AS net_paid
+                FROM payments p
+                GROUP BY p.order_id
+            )
             SELECT
                 o.order_id,
                 o.order_date,
@@ -209,12 +280,14 @@ def get_orders(
                 COALESCE(SUM(oi.quantity), 0) AS units,
                 COALESCE(
                     SUM(oi.quantity * oi.unit_price - oi.discount_amount), 0
-                ) AS order_total
+                ) AS order_total,
+                COALESCE(pt.net_paid, 0) AS net_paid
             FROM orders o
             JOIN customers c ON c.customer_id = o.customer_id
             LEFT JOIN order_items oi ON oi.order_id = o.order_id
+            LEFT JOIN payment_totals pt ON pt.order_id = o.order_id
             {where_clause}
-            GROUP BY o.order_id, c.name
+            GROUP BY o.order_id, c.name, pt.net_paid
             ORDER BY o.order_id DESC
             LIMIT %s OFFSET %s;
             """,
@@ -222,14 +295,20 @@ def get_orders(
         )
         rows = cursor.fetchall()
 
-    return {
-        "orders": [
+    orders_list = []
+    for row in rows:
+        order_total = float(row["order_total"])
+        net_paid = float(row["net_paid"])
+        orders_list.append(
             {
                 **row,
                 "shipping_cost": float(row["shipping_cost"] or 0),
                 "units": int(row["units"]),
-                "order_total": float(row["order_total"]),
+                "order_total": order_total,
+                "net_paid": net_paid,
+                "remaining_balance": round(max(0.0, order_total - net_paid), 2),
+                "allowed_next_statuses": allowed_next_statuses(row["order_status"]),
             }
-            for row in rows
-        ]
-    }
+        )
+
+    return {"orders": orders_list}

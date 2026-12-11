@@ -28,6 +28,7 @@ class _CaseInsensitiveEnum(str, Enum):
 
 class PaymentStatus(_CaseInsensitiveEnum):
     PAID = "Paid"
+    PARTIALLY_PAID = "Partially Paid"
     PENDING = "Pending"
     FAILED = "Failed"
     REFUNDED = "Refunded"
@@ -79,8 +80,9 @@ class UserRegister(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     email: str = Field(min_length=5, max_length=150)
     password: str = Field(min_length=6, max_length=128)  # never stripped
+    workspace_name: str | None = Field(default=None, min_length=1, max_length=100)
 
-    @field_validator("name", "email", mode="before")
+    @field_validator("name", "email", "workspace_name", mode="before")
     @classmethod
     def _strip(cls, value):
         return value.strip() if isinstance(value, str) else value
@@ -92,6 +94,18 @@ class UserRegister(BaseModel):
         if not EMAIL_RE.match(lowered):
             raise ValueError("Please provide a valid email address.")
         return lowered
+
+
+class WorkspaceMemberCreate(UserRegister):
+    role: str = Field(default="analyst")
+
+    @field_validator("role")
+    @classmethod
+    def _validate_role(cls, value: str) -> str:
+        role = value.strip().lower()
+        if role not in ("owner", "analyst"):
+            raise ValueError("Role must be 'owner' or 'analyst'.")
+        return role
 
 
 class UserLogin(BaseModel):

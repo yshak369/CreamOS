@@ -48,6 +48,8 @@ function App() {
 
   const userName = auth.user?.name || 'Business Owner'
   const userRole = auth.user?.role || 'analyst'
+  const workspaceName = auth.user?.workspace_name || 'CreamXEmirates'
+  const isDemoSandbox = Boolean(auth.user?.is_demo_sandbox)
   const isOwner = userRole === 'owner'
   const userInitial = userName.charAt(0).toUpperCase()
 
@@ -78,8 +80,12 @@ function App() {
 
         <div className="sidebar-footer">
           <span className="status-dot" />
-          CreamXEmirates
-          <small>JWT + RBAC · PostgreSQL</small>
+          {workspaceName}
+          <small>
+            {isDemoSandbox
+              ? 'Isolated Sandbox · Auto-expires 24h'
+              : 'Canonical Showcase · Workspace Scoped'}
+          </small>
         </div>
       </aside>
 

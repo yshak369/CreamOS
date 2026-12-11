@@ -330,6 +330,22 @@ footer span { color: #65738a; }
   background: #223149;
 }
 
+.auth-demo-stack {
+  display: grid;
+  gap: 8px;
+}
+
+.btn-demo-secondary {
+  background: #121b2d;
+  color: #9ca8bc;
+  border-color: #263149;
+}
+
+.btn-demo-secondary:hover:not(:disabled) {
+  background: #182338;
+  color: #e8edf6;
+}
+
 .btn-primary:disabled,
 .btn-demo:disabled {
   opacity: 0.6;

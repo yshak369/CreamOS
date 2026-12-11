@@ -28,7 +28,7 @@ gcloud run deploy creamos-api \
   --platform managed \
   --allow-unauthenticated \
   --port 8000 \
-  --set-env-vars "DATABASE_URL=${DATABASE_URL},JWT_SECRET_KEY=${JWT_SECRET_KEY},LOG_FORMAT=json,LOG_LEVEL=INFO" \
+  --set-env-vars "APP_ENV=production,TRUST_PROXY_HEADERS=true,TRUSTED_PROXY_COUNT=1,DATABASE_URL=${DATABASE_URL},JWT_SECRET_KEY=${JWT_SECRET_KEY},LOG_FORMAT=json,LOG_LEVEL=INFO" \
   --project "${PROJECT_ID}"
 
 API_URL="$(gcloud run services describe creamos-api --region "${REGION}" --project "${PROJECT_ID}" --format 'value(status.url)')"

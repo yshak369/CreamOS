@@ -1,7 +1,8 @@
 from datetime import date
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
+from ..auth import get_current_user
 from ..database import get_cursor
 from ..queries import VALID_ORDER_CTES, analytics_params, date_filter, profit_by_period_sql
 
@@ -44,16 +45,17 @@ def _profit_row(row):
 
 
 @router.get("/summary")
-def get_analytics_summary(start_date: date = None, end_date: date = None):
-    """Whole-period profit and loss.
-
-    net_profit = revenue - product_cost - shipping - payment_fees - ads
-                 - other_expenses - return_shipping_loss
-    """
+def get_analytics_summary(
+    start_date: date = None,
+    end_date: date = None,
+    current_user: dict = Depends(get_current_user),
+):
+    """Whole-period profit and loss scoped to the authenticated workspace."""
+    params = analytics_params(
+        start_date, end_date, workspace_id=current_user["workspace_id"]
+    )
     with get_cursor() as cursor:
-        cursor.execute(
-            profit_by_period_sql(None), analytics_params(start_date, end_date)
-        )
+        cursor.execute(profit_by_period_sql(None), params)
         row = cursor.fetchone()
 
     if row is None:
@@ -66,11 +68,16 @@ def get_analytics_summary(start_date: date = None, end_date: date = None):
 
 
 @router.get("/monthly")
-def get_monthly_analytics(start_date: date = None, end_date: date = None):
+def get_monthly_analytics(
+    start_date: date = None,
+    end_date: date = None,
+    current_user: dict = Depends(get_current_user),
+):
+    params = analytics_params(
+        start_date, end_date, workspace_id=current_user["workspace_id"]
+    )
     with get_cursor() as cursor:
-        cursor.execute(
-            profit_by_period_sql("month"), analytics_params(start_date, end_date)
-        )
+        cursor.execute(profit_by_period_sql("month"), params)
         rows = cursor.fetchall()
 
     return {
@@ -82,11 +89,16 @@ def get_monthly_analytics(start_date: date = None, end_date: date = None):
 
 
 @router.get("/daily")
-def get_daily_metrics(start_date: date = None, end_date: date = None):
+def get_daily_metrics(
+    start_date: date = None,
+    end_date: date = None,
+    current_user: dict = Depends(get_current_user),
+):
+    params = analytics_params(
+        start_date, end_date, workspace_id=current_user["workspace_id"]
+    )
     with get_cursor() as cursor:
-        cursor.execute(
-            profit_by_period_sql("day"), analytics_params(start_date, end_date)
-        )
+        cursor.execute(profit_by_period_sql("day"), params)
         rows = cursor.fetchall()
 
     return {
@@ -98,7 +110,14 @@ def get_daily_metrics(start_date: date = None, end_date: date = None):
 
 
 @router.get("/channels")
-def get_channel_metrics(start_date: date = None, end_date: date = None):
+def get_channel_metrics(
+    start_date: date = None,
+    end_date: date = None,
+    current_user: dict = Depends(get_current_user),
+):
+    params = analytics_params(
+        start_date, end_date, workspace_id=current_user["workspace_id"]
+    )
     with get_cursor() as cursor:
         cursor.execute(
             f"""
@@ -112,7 +131,7 @@ def get_channel_metrics(start_date: date = None, end_date: date = None):
             GROUP BY source
             ORDER BY revenue DESC;
             """,
-            analytics_params(start_date, end_date),
+            params,
         )
         rows = cursor.fetchall()
 
@@ -130,14 +149,15 @@ def get_channel_metrics(start_date: date = None, end_date: date = None):
 
 
 @router.get("/channel-profit")
-def get_channel_profit(start_date: date = None, end_date: date = None):
-    """Profit per sales channel before ads and other overheads.
-
-    profit_before_ads = revenue - product_cost - shipping - payment_fees
-                        - return_shipping_loss
-    Return losses are counted against the channel the order came from, which
-    matters for COD-heavy channels.
-    """
+def get_channel_profit(
+    start_date: date = None,
+    end_date: date = None,
+    current_user: dict = Depends(get_current_user),
+):
+    """Profit per sales channel before ads and other overheads."""
+    params = analytics_params(
+        start_date, end_date, workspace_id=current_user["workspace_id"]
+    )
     with get_cursor() as cursor:
         cursor.execute(
             f"""
@@ -160,7 +180,8 @@ def get_channel_profit(start_date: date = None, end_date: date = None):
                     COUNT(*) AS returned_orders,
                     SUM(o.shipping_cost) AS return_shipping_loss
                 FROM orders o
-                WHERE o.order_status = ANY(%(returned_statuses)s)
+                WHERE o.workspace_id = %(workspace_id)s
+                  AND o.order_status = ANY(%(returned_statuses)s)
                   AND {date_filter("o.order_date")}
                 GROUP BY o.source
             )
@@ -177,7 +198,7 @@ def get_channel_profit(start_date: date = None, end_date: date = None):
             FULL OUTER JOIN returns r ON r.source = s.source
             ORDER BY revenue DESC;
             """,
-            analytics_params(start_date, end_date),
+            params,
         )
         rows = cursor.fetchall()
 
@@ -213,7 +234,14 @@ def get_channel_profit(start_date: date = None, end_date: date = None):
 
 
 @router.get("/orders")
-def get_order_metrics(start_date: date = None, end_date: date = None):
+def get_order_metrics(
+    start_date: date = None,
+    end_date: date = None,
+    current_user: dict = Depends(get_current_user),
+):
+    params = analytics_params(
+        start_date, end_date, workspace_id=current_user["workspace_id"]
+    )
     with get_cursor() as cursor:
         cursor.execute(
             f"""
@@ -223,7 +251,7 @@ def get_order_metrics(start_date: date = None, end_date: date = None):
                 COALESCE(AVG(revenue), 0) AS average_order_value
             FROM order_totals;
             """,
-            analytics_params(start_date, end_date),
+            params,
         )
         row = cursor.fetchone()
 
@@ -234,7 +262,14 @@ def get_order_metrics(start_date: date = None, end_date: date = None):
 
 
 @router.get("/products")
-def get_product_analytics(start_date: date = None, end_date: date = None):
+def get_product_analytics(
+    start_date: date = None,
+    end_date: date = None,
+    current_user: dict = Depends(get_current_user),
+):
+    params = analytics_params(
+        start_date, end_date, workspace_id=current_user["workspace_id"]
+    )
     with get_cursor() as cursor:
         cursor.execute(
             f"""
@@ -252,7 +287,7 @@ def get_product_analytics(start_date: date = None, end_date: date = None):
             GROUP BY p.product_id, p.name
             ORDER BY revenue DESC;
             """,
-            analytics_params(start_date, end_date),
+            params,
         )
         rows = cursor.fetchall()
 
@@ -278,7 +313,14 @@ def get_product_analytics(start_date: date = None, end_date: date = None):
 
 
 @router.get("/customers")
-def get_customer_analytics(start_date: date = None, end_date: date = None):
+def get_customer_analytics(
+    start_date: date = None,
+    end_date: date = None,
+    current_user: dict = Depends(get_current_user),
+):
+    params = analytics_params(
+        start_date, end_date, workspace_id=current_user["workspace_id"]
+    )
     with get_cursor() as cursor:
         cursor.execute(
             f"""
@@ -294,7 +336,7 @@ def get_customer_analytics(start_date: date = None, end_date: date = None):
             GROUP BY c.customer_id, c.name
             ORDER BY revenue DESC;
             """,
-            analytics_params(start_date, end_date),
+            params,
         )
         rows = cursor.fetchall()
 
@@ -313,7 +355,14 @@ def get_customer_analytics(start_date: date = None, end_date: date = None):
 
 
 @router.get("/customer-retention")
-def get_customer_retention(start_date: date = None, end_date: date = None):
+def get_customer_retention(
+    start_date: date = None,
+    end_date: date = None,
+    current_user: dict = Depends(get_current_user),
+):
+    params = analytics_params(
+        start_date, end_date, workspace_id=current_user["workspace_id"]
+    )
     with get_cursor() as cursor:
         cursor.execute(
             f"""
@@ -332,7 +381,7 @@ def get_customer_retention(start_date: date = None, end_date: date = None):
                 COALESCE(SUM(lifetime_revenue), 0) AS total_revenue
             FROM customer_summary;
             """,
-            analytics_params(start_date, end_date),
+            params,
         )
         row = cursor.fetchone()
 
